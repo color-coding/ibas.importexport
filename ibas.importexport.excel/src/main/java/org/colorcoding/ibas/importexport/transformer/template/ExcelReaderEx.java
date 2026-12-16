@@ -215,9 +215,9 @@ public class ExcelReaderEx extends FileReader implements SheetContentsHandler {
 		}
 		int thisCol = (new CellReference(cellReference)).getCol();
 		Cell cell = new Cell();
-		cell.value = formattedValue;
-		if (cell.value != null && cell.value.startsWith("\"") && cell.value.endsWith("\"")) {
-			cell.value = cell.value.substring(1, cell.value.length() - 1);
+		cell.value = cleanCellValue(formattedValue);
+		if (cell.value.length() >= 2 && cell.value.startsWith("\"") && cell.value.endsWith("\"")) {
+			cell.value = cleanCellValue(cell.value.substring(1, cell.value.length() - 1));
 		}
 		if (comment != null) {
 			RichTextString richText = comment.getString();

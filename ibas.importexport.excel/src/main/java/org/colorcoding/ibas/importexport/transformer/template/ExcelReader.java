@@ -321,7 +321,7 @@ public class ExcelReader extends FileReader {
 										.convert(property.getBindingClass(), sheetCell.getNumericCellValue()));
 							}
 						} else if (cellType == CellType.STRING) {
-							String value = sheetCell.getStringCellValue();
+							String value = cleanCellValue(sheetCell.getStringCellValue());
 							if (!Strings.isNullOrEmpty(value)) {
 								if (property.getBindingClass() == DateTime.class) {
 									dataCell = this.createCell(property, sheetRow.getRowNum(),
