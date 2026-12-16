@@ -1,6 +1,7 @@
 package org.colorcoding.ibas.importexport.excel;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.util.List;
 
 import org.colorcoding.ibas.bobas.bo.IBusinessObject;
@@ -12,11 +13,16 @@ import org.colorcoding.ibas.importexport.bo.exporttemplate.IExportTemplateItem;
 import org.colorcoding.ibas.importexport.transformer.ExcelTransformer;
 import org.colorcoding.ibas.importexport.transformer.TransformException;
 import org.colorcoding.ibas.importexport.transformer.TransformerExcel;
+import org.colorcoding.ibas.importexport.transformer.template.Cell;
+import org.colorcoding.ibas.importexport.transformer.template.ExcelReader;
+import org.colorcoding.ibas.importexport.transformer.template.ExcelReaderEx;
+import org.colorcoding.ibas.importexport.transformer.template.FileReader;
+import org.colorcoding.ibas.importexport.transformer.template.Template;
 
 /**
  * Excel 转换者 测试。
  *
- * <p>覆盖：TX-E01 ~ TX-E05</p>
+ * <p>覆盖：TX-E01 ~ TX-E06</p>
  * <p>核心：{@link TransformerExcel}（BO->Excel）与 {@link ExcelTransformer}（Excel->BO）的导出、导入、往返</p>
  */
 public class TestTransformerExcel extends AbstractExcelTestCase {
@@ -168,6 +174,40 @@ public class TestTransformerExcel extends AbstractExcelTestCase {
 			fail("Expected TransformException when no data transformed.");
 		} catch (TransformException e) {
 			// expected: no data -> no output
+		}
+	}
+
+	/** 两种读取方式都应在类型转换和对象赋值前清理单元格文本。 */
+	public void testTX_E06_CleanImportedCellValues() throws Exception {
+		registerBONamespaces();
+		ExportTemplate source = buildExportTemplate(1);
+		source.setName(" \t\uFEFF\u00A0测试  模\u200B板\u3000\n");
+		source.setNotes("\u200E第一行\n第二行\u200F");
+		source.getRepetitions().get(0).setItemID("\u3000A\u2060B\u00A0");
+		Template output = new Template();
+		output.resolving(source);
+		for (Cell cell : output.getDatas().getRow(0)) {
+			if (cell != null && "Activated".equals(cell.getParent().getName())) {
+				cell.setValue("\u00A0" + emYesNo.YES + "\u200B");
+			}
+		}
+		File file = File.createTempFile("import-cells-", ".xlsx");
+		try {
+			output.write(file);
+			for (FileReader reader : new FileReader[] { new ExcelReaderEx(), new ExcelReader() }) {
+				Template input = new Template();
+				reader.setTemplate(input);
+				reader.read(file);
+				IBusinessObject[] imported = input.resolving();
+				assertEquals(1, imported.length);
+				IExportTemplate result = (IExportTemplate) imported[0];
+				assertEquals("测试  模板", result.getName());
+				assertEquals("第一行\n第二行", result.getNotes());
+				assertEquals(emYesNo.YES, result.getActivated());
+				assertEquals("AB", result.getRepetitions().get(0).getItemID());
+			}
+		} finally {
+			Files.deleteIfExists(file.toPath());
 		}
 	}
 }
