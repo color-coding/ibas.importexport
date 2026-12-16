@@ -38,6 +38,8 @@
     "importexport_choose_files": "选择文件",
     "importexport_network_error": "出现网络错误，请稍后重试",
     "importexport_importing": "正在导入请稍后",
+    "importexport_import_errors": "导入结束，保存[{0}]条，失败[{1}]条，请查看导入结果",
+    "importexport_import_data_information_errors": "识别[{0}]条，保存[{1}]条，失败[{2}]条，跳过[{3}]条",
     "importexport_import_done": "导入完成",
     "importexport_func_dataexport": "数据导出",
     "importexport_app_dataexport": "数据导出",

@@ -1,5 +1,9 @@
 package org.colorcoding.ibas.importexport.transformer;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import org.colorcoding.ibas.bobas.bo.BusinessObject;
 import org.colorcoding.ibas.bobas.bo.IBODocument;
 import org.colorcoding.ibas.bobas.bo.IBODocumentLine;
@@ -17,6 +21,8 @@ import org.colorcoding.ibas.importexport.transformer.template.Template;
 @TransformerInfo(name = "FILE_XLSX_TO")
 public class ExcelTransformer extends FileTransformer {
 
+	private static final int BATCH_SIZE = 100;
+
 	@Override
 	public void transform() throws TransformException {
 		if (this.getInputData() == null || this.getInputData().isEmpty()) {
@@ -25,9 +31,11 @@ public class ExcelTransformer extends FileTransformer {
 		try {
 			Template template = new Template();
 			template.setIndividualStatus(this.isIndividualStatus());
-			// 解析输入数据（Excel 模板一次只能解析一个文件）
+			// 分批释放已解析的单元格，整份文件解析成功后再返回业务对象。
+			List<IBusinessObject> businessObjects = new ArrayList<>();
+			template.setBatchHandler(BATCH_SIZE, () -> Collections.addAll(businessObjects, template.resolving()));
 			template.resolving(this.getInputData().get(0));
-			IBusinessObject[] businessObjects = template.resolving();
+			Collections.addAll(businessObjects, template.resolving());
 			// 重置状态
 			IBODocument document;
 			IBODocumentLine documentLine;

@@ -1,67 +1,61 @@
 package org.colorcoding.ibas.importexport.html;
 
+import static org.junit.Assert.assertThrows;
+
 import java.io.File;
-import java.io.InputStream;
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.util.List;
 
-import org.colorcoding.ibas.importexport.MyConfiguration;
+import org.junit.rules.TemporaryFolder;
+
 import org.colorcoding.ibas.importexport.bo.exporttemplate.ExportTemplate;
+import org.colorcoding.ibas.importexport.bo.exporttemplate.IExportTemplateItem;
 import org.colorcoding.ibas.importexport.transformer.TransformException;
 import org.colorcoding.ibas.importexport.transformer.TransformerHtml;
 
 /**
  * HTML 转换者 测试。
  *
- * <p>覆盖：TH-T01 ~ TH-T04</p>
+ * <p>覆盖：TH-T01 ~ TH-T06</p>
  * <p>核心：{@link TransformerHtml} 的模板渲染、数据填充、分页计算</p>
  */
 public class TestTransformerHtml extends AbstractHtmlTestCase {
 
-	// ==================================================================
-	// TH-T01: 基本 HTML 生成（模板 + 数据 -> HTML 文件）
-	// ==================================================================
+	private final TemporaryFolder folder = TemporaryFolder.builder().assureDeletion().build();
 
-	public void testTH_T01_BasicHtmlGeneration() throws Exception {
-		ExportTemplate template = buildMinimalTemplate(30);
-		addRepetitionItem(template, "col_name", "$[0].Items[].Name", 50, 0, 200, 30);
+	@Override
+	protected void setUp() throws Exception {
+		folder.create();
+	}
 
-		String json = "[{\"Items\":[{\"Name\":\"Alice\"},{\"Name\":\"Bob\"}]}]";
-		InputStream data = buildJsonStream(json);
+	@Override
+	protected void tearDown() {
+		folder.delete();
+	}
 
+	private String renderHtml(ExportTemplate template, String json) throws Exception {
 		TransformerHtml transformer = new TransformerHtml();
 		transformer.setExportTemplate(template);
-		transformer.addInputData(data);
-		transformer.setWorkFolder(MyConfiguration.getTempFolder());
+		transformer.addInputData(buildJsonStream(json));
+		transformer.setWorkFolder(folder.getRoot().getPath());
 		transformer.transform();
 
 		List<File> output = transformer.getOutputData();
 		assertEquals("Output file count.", 1, output.size());
-		File htmlFile = output.get(0);
-		assertTrue("File exists.", htmlFile.exists());
-		assertTrue("File is .html.", htmlFile.getName().endsWith(".html"));
-		assertTrue("File not empty.", htmlFile.length() > 0);
+		File file = output.get(0);
+		assertTrue(file.isFile());
+		assertTrue(file.getName().endsWith(".html"));
+		assertTrue(file.length() > 0);
+		return Files.readString(file.toPath());
 	}
 
-	// ==================================================================
-	// TH-T02: HTML 包含数据值
-	// ==================================================================
-
-	public void testTH_T02_HtmlContainsDataValues() throws Exception {
+	/** TH-T01、TH-T02 验证生成的 HTML 文件及其数据内容。 */
+	public void testTH_T01_HtmlContainsDataValues() throws Exception {
 		ExportTemplate template = buildMinimalTemplate(30);
 		addRepetitionItem(template, "col_name", "$[0].Items[].Name", 50, 0, 200, 30);
-
 		String json = "[{\"Items\":[{\"Name\":\"AliceZhang\"},{\"Name\":\"BobLi\"}]}]";
-		InputStream data = buildJsonStream(json);
-
-		TransformerHtml transformer = new TransformerHtml();
-		transformer.setExportTemplate(template);
-		transformer.addInputData(data);
-		transformer.setWorkFolder(MyConfiguration.getTempFolder());
-		transformer.transform();
-
-		File htmlFile = transformer.getOutputData().get(0);
-		String content = new String(Files.readAllBytes(htmlFile.toPath()), "utf-8");
+		String content = renderHtml(template, json);
 		assertTrue("HTML contains 'AliceZhang'.", content.contains("AliceZhang"));
 		assertTrue("HTML contains 'BobLi'.", content.contains("BobLi"));
 		assertTrue("HTML has <html> tag.", content.contains("<html>"));
@@ -81,20 +75,13 @@ public class TestTransformerHtml extends AbstractHtmlTestCase {
 
 		StringBuilder json = new StringBuilder("[{\"Items\":[");
 		for (int i = 0; i < 10; i++) {
-			if (i > 0) json.append(",");
+			if (i > 0) {
+				json.append(",");
+			}
 			json.append(String.format("{\"Name\":\"Item%d\"}", i));
 		}
 		json.append("]}]");
-		InputStream data = buildJsonStream(json.toString());
-
-		TransformerHtml transformer = new TransformerHtml();
-		transformer.setExportTemplate(template);
-		transformer.addInputData(data);
-		transformer.setWorkFolder(MyConfiguration.getTempFolder());
-		transformer.transform();
-
-		File htmlFile = transformer.getOutputData().get(0);
-		String content = new String(Files.readAllBytes(htmlFile.toPath()), "utf-8");
+		String content = renderHtml(template, json.toString());
 		// 至少包含 2 个页 div
 		int pageDivCount = countOccurrences(content, "id=\"page_");
 		assertTrue("At least 2 page divs.", pageDivCount >= 2);
@@ -111,13 +98,8 @@ public class TestTransformerHtml extends AbstractHtmlTestCase {
 	public void testTH_T04_NoTemplate_Throws() throws Exception {
 		TransformerHtml transformer = new TransformerHtml();
 		transformer.addInputData(buildJsonStream("[]"));
-		transformer.setWorkFolder(MyConfiguration.getTempFolder());
-		try {
-			transformer.transform();
-			fail("Expected TransformException when no template set.");
-		} catch (TransformException e) {
-			// expected
-		}
+		transformer.setWorkFolder(folder.getRoot().getPath());
+		assertThrows(TransformException.class, transformer::transform);
 	}
 
 	/** 统计子串出现次数 */
@@ -129,5 +111,36 @@ public class TestTransformerHtml extends AbstractHtmlTestCase {
 			idx += substring.length();
 		}
 		return count;
+	}
+
+	public void testTH_T05_EscapeHtml() throws Exception {
+		ExportTemplate template = buildMinimalTemplate(30);
+		template.setName("A & B <test>");
+		addRepetitionItem(template, "col\"1", "$[0].Items[].Name", 50, 0, 200, 30);
+		String content = renderHtml(template, "[{\"Items\":[{\"Name\":\"甲 & <乙> 'C'\"}]}]");
+		assertTrue(content.contains("<title>A &amp; B &lt;test&gt;</title>"));
+		assertTrue(content.contains("id=\"col&quot;1\""));
+		assertTrue(content.contains("甲 &amp; &lt;乙&gt; &#39;C&#39;"));
+	}
+
+	public void testTH_T06_PdfSource() throws Exception {
+		IExportTemplateItem item = buildMinimalTemplate(30).getRepetitions().create();
+		item.setItemType(TransformerHtml.DISPLAY_ELEMENT_PDF);
+		class PdfRenderer extends TransformerHtml {
+			String render(String source) throws Exception {
+				item.setItemString(source);
+				StringWriter writer = new StringWriter();
+				drawElement(writer, item);
+				return writer.toString();
+			}
+		}
+		PdfRenderer renderer = new PdfRenderer();
+		assertTrue(renderer.render("docs/a.pdf").contains("src=\"docs/a.pdf#view="));
+		assertTrue(renderer.render("https://example.org/a.pdf?a=1&b=2").contains("a=1&amp;b=2"));
+		assertTrue(renderer.render("data:application/pdf;base64,JVBERg==").contains("src=\"data:application/pdf;"));
+		for (String source : List.of("file:///tmp/a.pdf", "//other.example/a.pdf", "data:text/html,invalid",
+				"javascript:void(0)", "https://user@example.org/a.pdf")) {
+			assertTrue(renderer.render(source).contains("src=\"\""));
+		}
 	}
 }

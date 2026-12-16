@@ -33,6 +33,8 @@
     "importexport_choose_files": "Choose Files",
     "importexport_network_error": "Network error occurred, please try again later",
     "importexport_importing": "Importing, please wait",
+    "importexport_import_errors": "Import finished with {0} saved and {1} failed. See the import results for details.",
+    "importexport_import_data_information_errors": "Identified {0}, saved {1}, failed {2}, skipped {3}",
     "importexport_import_done": "Import completed",
     "importexport_func_dataexport": "Data Export",
     "importexport_app_dataexport": "Data Export",

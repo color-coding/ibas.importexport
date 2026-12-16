@@ -33,6 +33,8 @@ namespace importexport {
             identified: number;
             /** 保存的数据 */
             saved: number;
+            /** 保存失败的数据 */
+            failed: number = 0;
             /** 解析错误 */
             error: Error;
         }
@@ -66,8 +68,7 @@ namespace importexport {
             }
         }
         /** 数据导入 */
-        export class DataImportApp extends ibas.Application<IDataImportView>  {
-
+        export class DataImportApp extends ibas.Application<IDataImportView> {
             /** 应用标识 */
             static APPLICATION_ID: string = "232ec08a-cfca-426d-bba1-8d254d1548eb";
             /** 应用名称 */
@@ -96,7 +97,7 @@ namespace importexport {
             private files: ibas.IList<FileItem> = new FileItems();
             /** 导入 */
             protected import(method: bo.emDataUpdateMethod, transcation: ibas.emYesNo, approval: ibas.emYesNo): void {
-                let datas: FileItem[] = this.files.filter(c => c.status === "pending");
+                let datas: FileItem[] = this.files.filter((c) => c.status === "pending");
                 if (!(datas?.length > 0)) {
                     this.messages(ibas.emMessageType.WARNING, ibas.i18n.prop("importexport_please_choose_file"));
                     return;
@@ -104,29 +105,23 @@ namespace importexport {
                 this.messages({
                     type: ibas.emMessageType.QUESTION,
                     message: ibas.i18n.prop("importexport_import_files_continue", datas.length),
-                    actions: [
-                        ibas.emMessageAction.YES,
-                        ibas.emMessageAction.NO
-                    ],
+                    actions: [ibas.emMessageAction.YES, ibas.emMessageAction.NO],
                     onCompleted: (action) => {
                         if (action !== ibas.emMessageAction.YES) {
                             return;
                         }
                         this.busy(true);
+                        let failed: number = 0;
+                        let saved: number = 0;
                         let boRepository: bo.BORepositoryImportExport = new bo.BORepositoryImportExport();
-                        ibas.queues.execute(datas.sort((a, b) => a.order - b.order),
+                        ibas.queues.execute(
+                            datas.sort((a, b) => a.order - b.order),
                             (data, next) => {
                                 if (data.file instanceof File) {
                                     let formData: FormData = new FormData();
-                                    formData.append("updateMethod", ibas.enums.toString(
-                                        bo.emDataUpdateMethod, method > 0 ? method : bo.emDataUpdateMethod.SKIP)
-                                    );
-                                    formData.append("singleTransaction", ibas.enums.toString(
-                                        ibas.emYesNo, transcation >= 0 ? transcation : ibas.emYesNo.YES)
-                                    );
-                                    formData.append("skipApproval", ibas.enums.toString(
-                                        ibas.emYesNo, approval >= 0 ? approval : ibas.emYesNo.NO)
-                                    );
+                                    formData.append("updateMethod", ibas.enums.toString(bo.emDataUpdateMethod, method > 0 ? method : bo.emDataUpdateMethod.SKIP));
+                                    formData.append("singleTransaction", ibas.enums.toString(ibas.emYesNo, transcation >= 0 ? transcation : ibas.emYesNo.YES));
+                                    formData.append("skipApproval", ibas.enums.toString(ibas.emYesNo, approval >= 0 ? approval : ibas.emYesNo.NO));
                                     formData.append("file", data.file);
                                     data.status = "processing";
                                     boRepository.import({
@@ -137,10 +132,17 @@ namespace importexport {
                                                 data.error = new Error(opRslt.message);
                                                 next(data.error);
                                             } else {
-                                                data.status = "completed";
-                                                data.identified = ibas.numbers.valueOf(opRslt.informations.firstOrDefault(c => c.name === "IDENTIFY_DATA_COUNT")?.content);
-                                                data.saved = ibas.numbers.valueOf(opRslt.informations.firstOrDefault(c => c.name === "SAVE_DATA_COUNT")?.content);
-                                                this.view.showResults(data, opRslt.resultObjects);
+                                                data.identified = ibas.numbers.valueOf(opRslt.informations.firstOrDefault((c) => c.name === "IDENTIFY_DATA_COUNT")?.content);
+                                                data.saved = ibas.numbers.valueOf(opRslt.informations.firstOrDefault((c) => c.name === "SAVE_DATA_COUNT")?.content);
+                                                let errors: string[] = opRslt.informations.filter((c) => c.name === "IMPORT_ERROR").map((c) => c.content);
+                                                data.failed = errors.length;
+                                                saved += data.saved;
+                                                failed += data.failed;
+                                                data.status = data.failed > 0 ? "failed" : "completed";
+                                                if (data.failed > 0) {
+                                                    data.error = new Error(errors[0]);
+                                                }
+                                                this.view.showResults(data, errors.concat(opRslt.resultObjects));
                                                 next();
                                             }
                                         }
@@ -154,6 +156,8 @@ namespace importexport {
                                 this.busy(false);
                                 if (error instanceof Error) {
                                     this.messages(error);
+                                } else if (failed > 0) {
+                                    this.messages(saved > 0 ? ibas.emMessageType.WARNING : ibas.emMessageType.ERROR, ibas.i18n.prop("importexport_import_errors", saved, failed));
                                 } else {
                                     this.messages(ibas.emMessageType.SUCCESS, ibas.i18n.prop("importexport_import_done"));
                                 }
@@ -164,15 +168,18 @@ namespace importexport {
             }
             /** 选择文件 */
             protected addFiles(): void {
-                ibas.files.open((files) => {
-                    for (let item of files) {
-                        this.files.add(new FileItem(item));
+                ibas.files.open(
+                    (files) => {
+                        for (let item of files) {
+                            this.files.add(new FileItem(item));
+                        }
+                        this.view.showFiles(this.files);
+                    },
+                    {
+                        accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json,application/xml",
+                        multiple: true
                     }
-                    this.view.showFiles(this.files);
-                }, {
-                    accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json,application/xml",
-                    multiple: true
-                });
+                );
             }
             /** 移除文件 */
             protected removeFiles(file?: FileItem | FileItem[]): void {

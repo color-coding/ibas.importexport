@@ -1,13 +1,23 @@
 package org.colorcoding.ibas.importexport.test.transformer;
 
+import static org.junit.Assert.assertThrows;
+
 import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.List;
-import java.util.UUID;
+
+import org.junit.rules.TemporaryFolder;
 
 import org.colorcoding.ibas.bobas.bo.IBusinessObject;
+import org.colorcoding.ibas.bobas.data.ArrayList;
+import org.colorcoding.ibas.bobas.serialization.ISerializer;
+import org.colorcoding.ibas.bobas.serialization.SerializationFactory;
 import org.colorcoding.ibas.importexport.MyConfiguration;
 import org.colorcoding.ibas.importexport.bo.exporttemplate.ExportTemplate;
 import org.colorcoding.ibas.importexport.bo.exporttemplate.ExportTemplateItem;
+import org.colorcoding.ibas.importexport.transformer.FileTransformerSerialization;
 import org.colorcoding.ibas.importexport.transformer.JsonTransformer;
 import org.colorcoding.ibas.importexport.transformer.TransformException;
 import org.colorcoding.ibas.importexport.transformer.XmlTransformer;
@@ -20,91 +30,64 @@ import org.colorcoding.ibas.importexport.transformer.XmlTransformer;
  */
 public class TestFileTransformer extends AbstractTransformerTestCase {
 
-	// ==================================================================
-	// TF-T10: JSON 单对象往返（序列化→反序列化）
-	// ==================================================================
+	private final TemporaryFolder folder = TemporaryFolder.builder().assureDeletion().build();
+
+	@Override
+	protected void setUp() throws Exception {
+		registerBONamespaces();
+		folder.create();
+	}
+
+	@Override
+	protected void tearDown() {
+		folder.delete();
+	}
+
+	private File serializeToFile(Object data, String type, Class<?>... knownTypes) throws IOException {
+		File file = folder.newFile("input." + type);
+		ISerializer serializer = SerializationFactory.createManager().create(type);
+		try (OutputStream output = Files.newOutputStream(file.toPath())) {
+			serializer.serialize(data, output, knownTypes);
+		}
+		assertTrue("Empty " + type + " file.", file.length() > 0);
+		return file;
+	}
+
+	private List<IBusinessObject> transform(FileTransformerSerialization transformer, File file) throws TransformException {
+		transformer.addKnownType(ExportTemplate.class);
+		transformer.addKnownType(ExportTemplateItem.class);
+		transformer.addInputData(file);
+		transformer.transform();
+		return transformer.getOutputData();
+	}
+
+	private void assertSingleTemplate(List<IBusinessObject> output) {
+		assertEquals(1, output.size());
+		assertTrue(output.get(0) instanceof ExportTemplate);
+		ExportTemplate result = (ExportTemplate) output.get(0);
+		assertEquals(ExportTemplate.BUSINESS_OBJECT_CODE, result.getBOCode());
+		assertEquals(TEMPLATE_ITEM_COUNT, result.getRepetitions().size());
+	}
 
 	public void testTF_T10_JsonSingleRoundTrip() throws Exception {
-		registerBONamespaces();
-		ExportTemplate template = buildExportTemplate();
-
-		File file = serializeToFile(template, SerializeType.JSON);
-		assertFileExists("JSON file created.", file);
-
-		JsonTransformer transformer = new JsonTransformer();
-		transformer.addKnownType(ExportTemplate.class);
-		transformer.addKnownType(ExportTemplateItem.class);
-		transformer.addInputData(file);
-		transformer.transform();
-
-		List<IBusinessObject> output = transformer.getOutputData();
-		assertBOCount("JSON single object output.", 1, output.size());
-		assertTrue("Output is ExportTemplate.", output.get(0) instanceof ExportTemplate);
-		assertEquals("BOCode preserved.", ExportTemplate.BUSINESS_OBJECT_CODE,
-				((ExportTemplate) output.get(0)).getBOCode());
-		assertEquals("Repetitions count preserved.", TEMPLATE_ITEM_COUNT,
-				((ExportTemplate) output.get(0)).getRepetitions().size());
+		File file = serializeToFile(buildExportTemplate(), JsonTransformer.TYPE_NAME);
+		assertSingleTemplate(transform(new JsonTransformer(), file));
 	}
-
-	// ==================================================================
-	// TF-T11: JSON 数组往返（ArrayList 根元素）
-	// ==================================================================
 
 	public void testTF_T11_JsonArrayRoundTrip() throws Exception {
-		registerBONamespaces();
-		ExportTemplate t1 = buildExportTemplate();
-		ExportTemplate t2 = buildExportTemplate();
-
-		// 序列化数组（需传入元素类型，否则 JAXB 无法 marshal）
-		org.colorcoding.ibas.bobas.data.ArrayList<ExportTemplate> list = new org.colorcoding.ibas.bobas.data.ArrayList<>();
-		list.add(t1);
-		list.add(t2);
-		File file = serializeToFile(list, SerializeType.JSON, ExportTemplate.class, ExportTemplateItem.class);
-		assertFileExists("JSON array file created.", file);
-
-		JsonTransformer transformer = new JsonTransformer();
-		transformer.addKnownType(ExportTemplate.class);
-		transformer.addKnownType(ExportTemplateItem.class);
-		transformer.addInputData(file);
-		transformer.transform();
-
-		List<IBusinessObject> output = transformer.getOutputData();
-		assertBOCount("JSON array output.", 2, output.size());
+		ArrayList<ExportTemplate> list = new ArrayList<>();
+		list.add(buildExportTemplate());
+		list.add(buildExportTemplate());
+		File file = serializeToFile(list, JsonTransformer.TYPE_NAME, ExportTemplate.class, ExportTemplateItem.class);
+		assertEquals(2, transform(new JsonTransformer(), file).size());
 	}
-
-	// ==================================================================
-	// TF-T12: XML 单对象往返
-	// ==================================================================
 
 	public void testTF_T12_XmlSingleRoundTrip() throws Exception {
-		registerBONamespaces();
-		ExportTemplate template = buildExportTemplate();
-
-		File file = serializeToFile(template, SerializeType.XML);
-		assertFileExists("XML file created.", file);
-
-		XmlTransformer transformer = new XmlTransformer();
-		transformer.addKnownType(ExportTemplate.class);
-		transformer.addKnownType(ExportTemplateItem.class);
-		transformer.addInputData(file);
-		transformer.transform();
-
-		List<IBusinessObject> output = transformer.getOutputData();
-		assertBOCount("XML single object output.", 1, output.size());
-		assertTrue("Output is ExportTemplate.", output.get(0) instanceof ExportTemplate);
-		assertEquals("Repetitions count preserved.", TEMPLATE_ITEM_COUNT,
-				((ExportTemplate) output.get(0)).getRepetitions().size());
+		File file = serializeToFile(buildExportTemplate(), XmlTransformer.TYPE_NAME);
+		assertSingleTemplate(transform(new XmlTransformer(), file));
 	}
 
-	// ==================================================================
-	// TF-T13: XML ArrayList 根元素识别（getKnownTypes 自动发现）
-	//   说明：JAXB 无法正确序列化 ArrayList 内容到 XML（已知限制），
-	//        此测试手动构造 ArrayList 根元素 XML，验证 XmlTransformer 能识别
-	//        根元素并从中发现 BO 类型。
-	// ==================================================================
-
 	public void testTF_T13_XmlArrayListRootRecognized() throws Exception {
-		registerBONamespaces();
 		// 手动构造 ArrayList 根元素 XML（ExportTemplate 使用 bo 命名空间）
 		String resolvedBOCode = MyConfiguration.applyVariables(ExportTemplate.BUSINESS_OBJECT_CODE);
 		String xmlContent = String.format(
@@ -115,57 +98,31 @@ public class TestFileTransformer extends AbstractTransformerTestCase {
 						+ "</ArrayList>",
 				org.colorcoding.ibas.bobas.MyConfiguration.NAMESPACE_BOBAS_DATA, MyConfiguration.NAMESPACE_BO,
 				resolvedBOCode, resolvedBOCode);
-		File file = new File(String.format("%s%s~%s.xml", MyConfiguration.getDataFolder(), File.separator,
-				UUID.randomUUID().toString()));
-		try (java.io.FileWriter writer = new java.io.FileWriter(file)) {
-			writer.write(xmlContent);
-		}
-		assertFileExists("XML ArrayList file created.", file);
+		File file = folder.newFile("input.xml");
+		Files.writeString(file.toPath(), xmlContent);
 
 		XmlTransformer transformer = new XmlTransformer();
-		transformer.addKnownType(ExportTemplate.class);
-		transformer.addKnownType(ExportTemplateItem.class);
+		assertTrue(transformer.getKnownTypes().isEmpty());
 		transformer.addInputData(file);
 
 		// 验证 getKnownTypes 识别 ArrayList 根元素并发现 ExportTemplate 类型
 		List<Class<?>> knownTypes = transformer.getKnownTypes();
 		assertTrue("KnownTypes contains ArrayList (root element).",
-				knownTypes.contains(org.colorcoding.ibas.bobas.data.ArrayList.class));
+				knownTypes.contains(ArrayList.class));
 		assertTrue("KnownTypes contains ExportTemplate (from ObjectCode).",
 				knownTypes.contains(ExportTemplate.class));
 	}
 
-	// ==================================================================
-	// TF-T14: 空输入 transform 不抛异常且无输出
-	// ==================================================================
-
 	public void testTF_T14_EmptyInput_NoOutput() throws Exception {
 		JsonTransformer transformer = new JsonTransformer();
-		transformer.addKnownType(ExportTemplate.class);
-		// 未添加任何输入文件
 		transformer.transform();
-		try {
-			transformer.getOutputData();
-			fail("Expected TransformException when no input provided.");
-		} catch (TransformException e) {
-			// expected: no input -> no output
-		}
+		assertThrows(TransformException.class, transformer::getOutputData);
 	}
 
-	// ==================================================================
-	// TF-T15: getKnownTypes 从输入文件自动发现 BO 类型
-	// ==================================================================
-
 	public void testTF_T15_KnownTypesAutoDiscovered() throws Exception {
-		registerBONamespaces();
-		ExportTemplate template = buildExportTemplate();
-		File file = serializeToFile(template, SerializeType.JSON);
-
+		File file = serializeToFile(buildExportTemplate(), JsonTransformer.TYPE_NAME);
 		JsonTransformer transformer = new JsonTransformer();
 		transformer.addInputData(file);
-
-		List<Class<?>> knownTypes = transformer.getKnownTypes();
-		assertTrue("KnownTypes contains ExportTemplate.",
-				knownTypes.contains(ExportTemplate.class));
+		assertTrue(transformer.getKnownTypes().contains(ExportTemplate.class));
 	}
 }

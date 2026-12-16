@@ -32,12 +32,14 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.ss.util.CellRangeAddressList;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+
 import org.colorcoding.ibas.bobas.common.DateTimes;
 import org.colorcoding.ibas.bobas.common.Enums;
 import org.colorcoding.ibas.bobas.common.Numbers;
 import org.colorcoding.ibas.bobas.common.Strings;
 import org.colorcoding.ibas.bobas.data.DateTime;
 import org.colorcoding.ibas.bobas.data.KeyValue;
+import org.colorcoding.ibas.bobas.i18n.I18N;
 
 /**
  * excel文件写入
@@ -137,14 +139,27 @@ public class ExcelWriter extends FileWriter {
 		this.sheetStartRow = this.currentRow;
 	}
 
-	/**
-	 * 写入当前模板中的数据行
-	 */
-	public void writeDatas() {
+	protected int getMaxRowIndex() {
+		return MAX_ROW_INDEX;
+	}
+
+	/** 按主对象分页，避免下一张表以没有父项的明细开始。 */
+	public void writeDatas() throws WriteFileException {
 		Sheet sheet = this.sheets.get(this.sheets.size() - 1);
-		for (org.colorcoding.ibas.importexport.transformer.template.Cell[] dataRow : this.getTemplate().getDatas()
-				.getRows()) {
-			if (this.currentRow > MAX_ROW_INDEX) {
+		List<org.colorcoding.ibas.importexport.transformer.template.Cell[]> rows = this.getTemplate().getDatas().getRows();
+		int rootColumn = this.getTemplate().getObjects()[0].getStartingColumn();
+		int limit = this.getMaxRowIndex() + 1;
+		for (int start = 0; start < rows.size();) {
+			// 导出时每个对象独占一行，即使属性值为空也会创建对应的 Cell。
+			int end = start + 1;
+			while (end < rows.size() && rows.get(end)[rootColumn] == null) {
+				end++;
+			}
+			int count = end - start;
+			if (count > limit - this.sheetStartRow) {
+				throw new WriteFileException(I18N.prop("msg_ie_excel_too_many_rows", count, limit - this.sheetStartRow));
+			}
+			if (this.currentRow + count > limit) {
 				// 记录当前工作表行范围
 				this.sheetRanges.add(new int[] { this.sheetStartRow, this.currentRow - 1 });
 				// 超出单张工作表最大行数，创建新工作表
@@ -158,9 +173,12 @@ public class ExcelWriter extends FileWriter {
 				this.sheetStartRow = this.currentRow;
 				this.sheets.add(sheet);
 			}
-			Row sheetRow = sheet.createRow(this.currentRow++);
-			for (org.colorcoding.ibas.importexport.transformer.template.Cell dataCell : dataRow) {
-				this.writeDataCell(sheet, sheetRow, dataCell);
+			while (start < end) {
+				Row sheetRow = sheet.createRow(this.currentRow++);
+				for (org.colorcoding.ibas.importexport.transformer.template.Cell dataCell : rows.get(start)) {
+					this.writeDataCell(sheet, sheetRow, dataCell);
+				}
+				start++;
 			}
 		}
 	}
@@ -221,9 +239,13 @@ public class ExcelWriter extends FileWriter {
 
 	@Override
 	public void write(File file) throws WriteFileException, IOException {
-		this.beginWrite();
-		this.writeDatas();
-		this.endWrite(file);
+		try {
+			this.beginWrite();
+			this.writeDatas();
+			this.endWrite(file);
+		} finally {
+			this.dispose();
+		}
 	}
 
 	protected void writeHead(Sheet sheet) {

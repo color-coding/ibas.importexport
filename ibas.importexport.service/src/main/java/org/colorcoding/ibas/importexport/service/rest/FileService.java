@@ -125,24 +125,33 @@ public class FileService extends FileRepositoryService {
 				if (skipApproval == emYesNo.YES) {
 					boRepository.setSkipApprovalProcess(true);
 				}
-				boolean myTrans = false;
-				if (singleTransaction == emYesNo.YES) {
-					myTrans = boRepository.beginTransaction();
-				}
-				for (FileItem data : opRsltFile.getResultObjects()) {
-					IOperationResult<String> opRsltImport = boRepository.importData(data, updateMethod);
-					if (opRsltImport.getError() != null) {
-						if (singleTransaction == emYesNo.YES && myTrans) {
-							boRepository.rollbackTransaction();
+				boolean myTrans = singleTransaction == emYesNo.YES && boRepository.beginTransaction();
+				boolean committing = false;
+				try {
+					for (FileItem data : opRsltFile.getResultObjects()) {
+						IOperationResult<String> imported = boRepository.importData(data, updateMethod);
+						if (imported.getError() != null) {
+							throw imported.getError();
 						}
-						throw opRsltImport.getError();
+						operationResult.addResultObjects(imported.getResultObjects());
+						operationResult.addInformations(imported.getInformations());
 					}
-					// 记录结果
-					operationResult.addResultObjects(opRsltImport.getResultObjects());
-					operationResult.addInformations(opRsltImport.getInformations());
-				}
-				if (singleTransaction == emYesNo.YES && myTrans) {
-					boRepository.commitTransaction();
+					if (myTrans) {
+						committing = true;
+						boRepository.commitTransaction();
+					}
+				} catch (Exception e) {
+					if (myTrans) {
+						try {
+							boRepository.rollbackTransaction();
+						} catch (Exception rollbackError) {
+							e.addSuppressed(rollbackError);
+						}
+					}
+					if (committing) {
+						throw new Exception(I18N.prop("msg_ie_batch_commit_unknown"), e);
+					}
+					throw e;
 				}
 			}
 			return operationResult;
@@ -194,6 +203,7 @@ public class FileService extends FileRepositoryService {
 					}
 				} catch (Exception e) {
 					Logger.log(e);
+					throw e;
 				}
 			}
 			return operationResult;

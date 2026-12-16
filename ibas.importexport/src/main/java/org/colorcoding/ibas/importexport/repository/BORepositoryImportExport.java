@@ -11,7 +11,6 @@ import org.colorcoding.ibas.bobas.bo.BOUtilities;
 import org.colorcoding.ibas.bobas.bo.BusinessObject;
 import org.colorcoding.ibas.bobas.bo.IBODocument;
 import org.colorcoding.ibas.bobas.bo.IBODocumentLine;
-import org.colorcoding.ibas.bobas.bo.IBOLine;
 import org.colorcoding.ibas.bobas.bo.IBOMasterData;
 import org.colorcoding.ibas.bobas.bo.IBOMasterDataLine;
 import org.colorcoding.ibas.bobas.bo.IBOSimple;
@@ -30,7 +29,6 @@ import org.colorcoding.ibas.bobas.common.IOperationResult;
 import org.colorcoding.ibas.bobas.common.ISort;
 import org.colorcoding.ibas.bobas.common.Numbers;
 import org.colorcoding.ibas.bobas.common.OperationResult;
-import org.colorcoding.ibas.bobas.common.SortType;
 import org.colorcoding.ibas.bobas.common.Strings;
 import org.colorcoding.ibas.bobas.core.IPropertyInfo;
 import org.colorcoding.ibas.bobas.core.fields.IFieldData;
@@ -38,7 +36,7 @@ import org.colorcoding.ibas.bobas.core.fields.IManagedFields;
 import org.colorcoding.ibas.bobas.data.ArrayList;
 import org.colorcoding.ibas.bobas.data.KeyText;
 import org.colorcoding.ibas.bobas.data.emYesNo;
-import org.colorcoding.ibas.bobas.db.DbTransaction;
+import org.colorcoding.ibas.bobas.db.DbField;
 import org.colorcoding.ibas.bobas.file.FileItem;
 import org.colorcoding.ibas.bobas.i18n.I18N;
 import org.colorcoding.ibas.bobas.message.Logger;
@@ -250,6 +248,7 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 			IOperationResult<IBusinessObject> opRsltExists, opRsltDelete, opRsltSave;
 
 			for (int i = 0; i < outputDatas.size(); i++) {
+				boolean committing = false;
 				try {
 					newItem = outputDatas.get(i);
 					// 调试模式，输出识别对象
@@ -270,7 +269,7 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 						tag = null;
 					}
 					// 设置数据所有者
-					if (newItem instanceof IDataOwnership) {
+					if (updateMethod != emDataUpdateMethod.MODIFY && newItem instanceof IDataOwnership) {
 						ownership = (IDataOwnership) newItem;
 						if (ownership.getDataOwner() == null || ownership.getDataOwner() == 0) {
 							ownership.setDataOwner(this.getCurrentUser().getId());
@@ -280,6 +279,7 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 						}
 						ownership = null;
 					}
+					OperationResult<String> itemResult = new OperationResult<>();
 					boolean myTrans = this.beginTransaction();
 					try {
 						// 处理已存在的对象实例
@@ -309,6 +309,9 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 								criteria.setNoChilds(true);
 							}
 							opRsltExists = this.fetch(newItem.getClass(), criteria, token);
+							if (opRsltExists.getError() != null) {
+								throw opRsltExists.getError();
+							}
 							if (!opRsltExists.getResultObjects().isEmpty()) {
 								newItem = dataUpdater.apply(newItem, opRsltExists.getResultObjects());
 								for (IBusinessObject oldItem : opRsltExists.getResultObjects()) {
@@ -318,7 +321,7 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 										if (opRsltDelete.getError() != null) {
 											throw opRsltDelete.getError();
 										}
-										operationResult.addInformations("DELETED_EXISTS_DATA", oldItem.toString(),
+										itemResult.addInformations("DELETED_EXISTS_DATA", oldItem.toString(),
 												"DATA_IMPORT");
 										opRsltDelete = null;
 									}
@@ -333,47 +336,54 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 								}
 							}
 							opRsltExists = null;
+						} else if (updateMethod == emDataUpdateMethod.MODIFY) {
+							// 无定位条件时，修改模式不能退化成新增。
+							newItem = null;
 						}
-						if (newItem == null) {
-							if (myTrans) {
-								this.commitTransaction();
+						if (newItem != null) {
+							// 保存新对象实例，标识转换也须在提交前完成。
+							opRsltSave = this.save(newItem, token);
+							if (opRsltSave.getError() != null) {
+								throw opRsltSave.getError();
 							}
-							continue;
-						}
-						// 保存新对象实例
-						opRsltSave = this.save(newItem, token);
-						if (opRsltSave.getError() != null) {
-							throw opRsltSave.getError();
-						}
-						for (Object item : opRsltSave.getResultObjects()) {
-							operationResult.addResultObjects(item.toString());
+							for (Object item : opRsltSave.getResultObjects()) {
+								itemResult.addResultObjects(item.toString());
+							}
 						}
 						if (myTrans) {
+							committing = true;
 							this.commitTransaction();
+							committing = false;
 						}
 						criteria = null;
 						opRsltSave = null;
 						dataUpdater = null;
 					} catch (Exception e) {
-						operationResult.addInformations("IMPORT_ERROR", e.getMessage(), "DATA_IMPORT");
 						if (myTrans) {
 							try {
 								this.rollbackTransaction();
 							} catch (RepositoryException e1) {
-								Logger.log(e1);
+								e.addSuppressed(e1);
+								throw e;
 							}
+							// 提交异常时，即使回滚未报错，也无法确认数据是否已写入。
+							if (committing) {
+								throw e;
+							}
+							String message = I18N.prop("msg_ie_input_data_failed", i + 1);
+							operationResult.addInformations("IMPORT_ERROR", message + e.getMessage(), "DATA_IMPORT");
 							continue;
 						}
 						throw e;
+					} finally {
+						newItem = null;
+						outputDatas.set(i, null);
 					}
-					newItem = null;
-					outputDatas.set(i, null);
-					// 自行管理的事务，清理缓存释放业务逻辑影响对象的引用
-					if (myTrans && this.getTransaction() instanceof DbTransaction) {
-						((DbTransaction) this.getTransaction()).clearCache();
-					}
+					operationResult.addResultObjects(itemResult.getResultObjects());
+					operationResult.addInformations(itemResult.getInformations());
 				} catch (Exception e) {
-					throw new Exception(I18N.prop("msg_ie_input_data_failed", i + 1), e);
+					String message = I18N.prop(committing ? "msg_ie_commit_unknown" : "msg_ie_input_data_failed", i + 1);
+					throw new Exception(message, e);
 				}
 			}
 			operationResult.addInformations("SAVE_DATA_COUNT",
@@ -441,61 +451,49 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 					// 分批查询数据
 					int batchSize = MyConfiguration.getConfigValue(MyConfiguration.CONFIG_ITEM_DB_STATEMENT_BATCH_COUNT,
 							512);
+					if (batchSize <= 0) {
+						batchSize = 512;
+					}
 					ICriteria batchCriteria = criteria.clone();
-					batchCriteria.setResultCount(batchSize);
-					// 无排序时，根据对象类型增加主键排序，确保分页查询结果有序
-					if (batchCriteria.getSorts().isEmpty()) {
-						if (IBOSimple.class.isAssignableFrom(boType)) {
-							ISort sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBOSimple.MASTER_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-						} else if (IBODocument.class.isAssignableFrom(boType)) {
-							ISort sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBODocument.MASTER_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-						} else if (IBOMasterData.class.isAssignableFrom(boType)) {
-							ISort sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBOMasterData.MASTER_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-						} else if (IBOSimpleLine.class.isAssignableFrom(boType)) {
-							ISort sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBOSimpleLine.MASTER_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-							sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBOLine.SECONDARY_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-						} else if (IBODocumentLine.class.isAssignableFrom(boType)) {
-							ISort sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBODocumentLine.MASTER_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-							sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBOLine.SECONDARY_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-						} else if (IBOMasterDataLine.class.isAssignableFrom(boType)) {
-							ISort sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBOMasterDataLine.MASTER_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-							sort = batchCriteria.getSorts().create();
-							sort.setAlias(IBOLine.SECONDARY_PRIMARY_KEY_NAME);
-							sort.setSortType(SortType.ASCENDING);
-						} else {
-							for (IPropertyInfo<?> propertyInfo : BOFactory.propertyInfos(boType)) {
-								if (!propertyInfo.isPrimaryKey()) {
-									continue;
-								}
-								ISort sort = batchCriteria.getSorts().create();
-								sort.setAlias(propertyInfo.getName());
-								sort.setSortType(SortType.ASCENDING);
+					// 这里只判断能否分页，复合主键排序由 DbAdapter 和 Criteria.next 补齐。
+					boolean paged = batchCriteria.getSorts().isEmpty() && (IBOSimple.class.isAssignableFrom(boType)
+							|| IBODocument.class.isAssignableFrom(boType) || IBOMasterData.class.isAssignableFrom(boType)
+							|| IBOSimpleLine.class.isAssignableFrom(boType) || IBODocumentLine.class.isAssignableFrom(boType)
+							|| IBOMasterDataLine.class.isAssignableFrom(boType));
+					if (!paged && IBOMasterData.class.isAssignableFrom(boType)) {
+						String first = batchCriteria.getSorts().get(0).getAlias();
+						paged = IBOMasterData.SERIAL_NUMBER_KEY_NAME.equalsIgnoreCase(first)
+								|| IBOMasterData.MASTER_PRIMARY_KEY_NAME.equalsIgnoreCase(first);
+					}
+					if (!paged) {
+						List<String> keys = new ArrayList<>();
+						for (IPropertyInfo<?> property : BOFactory.propertyInfos(boType)) {
+							// 首次解析注解时初始化主键标记。
+							property.getAnnotation(DbField.class);
+							if (property.isPrimaryKey()) {
+								keys.add(property.getName());
+							}
+						}
+						paged = !keys.isEmpty();
+						for (ISort sort : batchCriteria.getSorts()) {
+							if (keys.isEmpty()) {
+								break;
+							}
+							if (!keys.removeIf(key -> key.equalsIgnoreCase(sort.getAlias()))) {
+								paged = false;
+								break;
 							}
 						}
 					}
+					// 非主键排序列可能含 NULL，一次查询后分批转换，避免跨页漏行。
+					batchCriteria.setResultCount(paged ? batchSize : -1);
 					IBusinessObject lastBO = null;
 					do {
 						ICriteria currentCriteria;
 						if (lastBO != null) {
 							currentCriteria = batchCriteria.next(lastBO);
 							if (currentCriteria == null) {
-								break;
+								throw new IllegalArgumentException(I18N.prop("msg_ie_invalid_bo_keys"));
 							}
 						} else {
 							// 克隆避免 fetch 修改原始 criteria 影响后续分页
@@ -511,15 +509,18 @@ public class BORepositoryImportExport extends BORepositoryServiceApplication
 							break;
 						}
 						// 添加输入数据并转换
-						fileTransformer.addInputData(opRsltFetch.getResultObjects());
-						fileTransformer.transform();
-						transformed = true;
-						Logger.log(MessageLevel.DEBUG, "transformer: batch transformed, count [%s].",
-								opRsltFetch.getResultObjects().size());
+						List<IBusinessObject> items = opRsltFetch.getResultObjects();
+						for (int start = 0; start < items.size(); start += batchSize) {
+							int end = Math.min(start + batchSize, items.size());
+							fileTransformer.addInputData(items.subList(start, end));
+							fileTransformer.transform();
+							transformed = true;
+							Logger.log(MessageLevel.DEBUG, "transformer: batch transformed, count [%s].", end - start);
+						}
 						// 记录最后一条数据，用于下一批查询
 						lastBO = opRsltFetch.getResultObjects().lastOrDefault();
 						// 查询结果少于批次大小，说明没有更多数据
-						if (opRsltFetch.getResultObjects().size() < batchSize) {
+						if (!paged || items.size() < batchSize) {
 							break;
 						}
 					} while (lastBO != null);

@@ -25,7 +25,7 @@ namespace importexport {
                         headerToolbar: new sap.m.Toolbar("", {
                             content: [
                                 new sap.m.Text("", {
-                                    text: ibas.i18n.prop("importexport_update_exists_data"),
+                                    text: ibas.i18n.prop("importexport_update_exists_data")
                                 }),
                                 new sap.m.ToolbarSpacer(),
                                 new sap.m.Button("", {
@@ -50,29 +50,28 @@ namespace importexport {
                                 selected: true,
                                 counter: bo.emDataUpdateMethod.SKIP,
                                 icon: "sap-icon://sys-next-page",
-                                title: ibas.enums.describe(bo.emDataUpdateMethod, bo.emDataUpdateMethod.SKIP),
+                                title: ibas.enums.describe(bo.emDataUpdateMethod, bo.emDataUpdateMethod.SKIP)
                             }),
                             new sap.m.StandardListItem("", {
                                 counter: bo.emDataUpdateMethod.REPLACE,
                                 icon: "sap-icon://documents",
-                                title: ibas.enums.describe(bo.emDataUpdateMethod, bo.emDataUpdateMethod.REPLACE),
-
+                                title: ibas.enums.describe(bo.emDataUpdateMethod, bo.emDataUpdateMethod.REPLACE)
                             }),
                             new sap.m.StandardListItem("", {
                                 counter: bo.emDataUpdateMethod.MODIFY,
                                 icon: "sap-icon://request",
-                                title: ibas.enums.describe(bo.emDataUpdateMethod, bo.emDataUpdateMethod.MODIFY),
-                            }),
-                        ],
+                                title: ibas.enums.describe(bo.emDataUpdateMethod, bo.emDataUpdateMethod.MODIFY)
+                            })
+                        ]
                     });
                     this.listTransaction = new sap.extension.m.List("", {
                         visible: false,
                         headerToolbar: new sap.m.Toolbar("", {
                             content: [
                                 new sap.m.Text("", {
-                                    text: ibas.i18n.prop("importexport_update_single_transaction"),
+                                    text: ibas.i18n.prop("importexport_update_single_transaction")
                                 }),
-                                new sap.m.ToolbarSpacer(),
+                                new sap.m.ToolbarSpacer()
                             ]
                         }),
                         mode: sap.m.ListMode.SingleSelectLeft,
@@ -80,24 +79,24 @@ namespace importexport {
                             new sap.m.StandardListItem("", {
                                 counter: ibas.emYesNo.NO,
                                 icon: "sap-icon://message-error",
-                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.NO),
+                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.NO)
                             }),
                             new sap.m.StandardListItem("", {
                                 selected: true,
                                 counter: ibas.emYesNo.YES,
                                 icon: "sap-icon://message-success",
-                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.YES),
-                            }),
-                        ],
+                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.YES)
+                            })
+                        ]
                     });
                     this.listApproval = new sap.extension.m.List("", {
                         visible: false,
                         headerToolbar: new sap.m.Toolbar("", {
                             content: [
                                 new sap.m.Text("", {
-                                    text: ibas.i18n.prop("importexport_update_skip_approval"),
+                                    text: ibas.i18n.prop("importexport_update_skip_approval")
                                 }),
-                                new sap.m.ToolbarSpacer(),
+                                new sap.m.ToolbarSpacer()
                             ]
                         }),
                         mode: sap.m.ListMode.SingleSelectLeft,
@@ -106,20 +105,20 @@ namespace importexport {
                                 selected: true,
                                 counter: ibas.emYesNo.NO,
                                 icon: "sap-icon://message-error",
-                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.NO),
+                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.NO)
                             }),
                             new sap.m.StandardListItem("", {
                                 counter: ibas.emYesNo.YES,
                                 icon: "sap-icon://message-success",
-                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.YES),
-                            }),
-                        ],
+                                title: ibas.enums.describe(ibas.emYesNo, ibas.emYesNo.YES)
+                            })
+                        ]
                     });
                     this.listFiles = new sap.extension.m.List("", {
                         headerToolbar: new sap.m.Toolbar("", {
                             content: [
                                 new sap.m.Text("", {
-                                    text: ibas.i18n.prop("importexport_import_files"),
+                                    text: ibas.i18n.prop("importexport_import_files")
                                 }),
                                 new sap.m.ToolbarSpacer(),
                                 new sap.m.Button("", {
@@ -136,7 +135,7 @@ namespace importexport {
                                     press(): void {
                                         that.fireViewEvents(that.addFilesEvent);
                                     }
-                                }),
+                                })
                             ]
                         }),
                         mode: sap.m.ListMode.None,
@@ -170,7 +169,7 @@ namespace importexport {
                                                         }
                                                         return "sap-icon://document";
                                                     }
-                                                },
+                                                }
                                             }),
                                             new sap.m.VBox("", {
                                                 renderType: sap.m.FlexRendertype.Div,
@@ -181,21 +180,21 @@ namespace importexport {
                                                         titleStyle: sap.ui.core.TitleLevel.H5,
                                                         text: {
                                                             path: "file/name",
-                                                            type: new sap.extension.data.Alphanumeric(),
-                                                        },
+                                                            type: new sap.extension.data.Alphanumeric()
+                                                        }
                                                     }),
                                                     new sap.m.Title("", {
                                                         wrapping: true,
                                                         titleStyle: sap.ui.core.TitleLevel.H6,
                                                         text: {
                                                             path: "file/lastModifiedDate",
-                                                            type: new sap.extension.data.DateTime(),
-                                                        },
-                                                    }),
+                                                            type: new sap.extension.data.DateTime()
+                                                        }
+                                                    })
                                                 ]
-                                            }).addStyleClass("sapUiTinyMarginBegin"),
+                                            }).addStyleClass("sapUiTinyMarginBegin")
                                         ]
-                                    }).addStyleClass("sapUiTinyMargin"),
+                                    }).addStyleClass("sapUiTinyMargin")
                                 ],
                                 highlight: {
                                     path: "status",
@@ -211,12 +210,10 @@ namespace importexport {
                                                 return sap.ui.core.MessageType.Error;
                                         }
                                         return sap.ui.core.MessageType.None;
-                                    },
+                                    }
                                 }
                             }),
-                            sorter: [
-                                new sap.ui.model.Sorter("order", false)
-                            ]
+                            sorter: [new sap.ui.model.Sorter("order", false)]
                         },
                         dragDropConfig: [
                             new sap.ui.core.dnd.DragDropInfo("", {
@@ -267,7 +264,7 @@ namespace importexport {
                                             table.setModel(model);
                                         }
                                     }
-                                },
+                                }
                             })
                         ]
                     });
@@ -288,25 +285,22 @@ namespace importexport {
                                             press(): void {
                                                 let item: any = that.listMethod.getSelectedItem();
                                                 if (item instanceof sap.m.StandardListItem) {
-                                                    that.fireViewEvents(that.importEvent, item.getCounter(),
+                                                    that.fireViewEvents(
+                                                        that.importEvent,
+                                                        item.getCounter(),
                                                         that.listTransaction.getSelectedItem().getCounter(),
                                                         that.listApproval.getSelectedItem().getCounter()
                                                     );
                                                 }
                                             }
-                                        }),
+                                        })
                                     ]
                                 }),
-                                content: [
-                                    this.listMethod,
-                                    this.listTransaction,
-                                    this.listApproval,
-                                    this.listFiles,
-                                ]
+                                content: [this.listMethod, this.listTransaction, this.listApproval, this.listFiles]
                             })
                         ],
                         detailPages: [
-                            this.pageResult = new sap.m.Page("", {
+                            (this.pageResult = new sap.m.Page("", {
                                 showHeader: true,
                                 customHeader: new sap.m.Toolbar("", {
                                     content: [
@@ -345,14 +339,13 @@ namespace importexport {
                                             press(this: sap.m.Button): void {
                                                 that.showResults(undefined, []);
                                             }
-                                        }),
+                                        })
                                     ]
                                 }),
                                 enableScrolling: true,
-                                content: [
-                                ]
-                            })
-                        ],
+                                content: []
+                            }))
+                        ]
                     });
                 }
 
@@ -419,18 +412,18 @@ namespace importexport {
                         let that: this = this;
                         this.pageResult.addContent(
                             new sap.m.Panel("", {
-                                expanded: false,
+                                expanded: file.failed > 0,
                                 expandable: true,
                                 headerToolbar: new sap.m.Toolbar("", {
                                     content: [
                                         new sap.m.Text("", {
-                                            text: "{/order}.",
+                                            text: "{/order}."
                                         }),
                                         new sap.m.Text("", {
                                             text: {
                                                 path: "/file/name",
-                                                type: new sap.extension.data.Alphanumeric(),
-                                            },
+                                                type: new sap.extension.data.Alphanumeric()
+                                            }
                                         }),
                                         new sap.m.ToolbarSpacer(),
                                         new sap.m.GenericTag("", {
@@ -439,13 +432,27 @@ namespace importexport {
                                                 parts: [
                                                     {
                                                         path: "/identified",
-                                                        type: new sap.extension.data.Numeric(),
-                                                    }, {
+                                                        type: new sap.extension.data.Numeric()
+                                                    },
+                                                    {
                                                         path: "/saved",
-                                                        type: new sap.extension.data.Numeric(),
+                                                        type: new sap.extension.data.Numeric()
+                                                    },
+                                                    {
+                                                        path: "/failed",
+                                                        type: new sap.extension.data.Numeric()
                                                     }
                                                 ],
-                                                formatter(identified: number, saved: number): string {
+                                                formatter(identified: number, saved: number, failed: number): string {
+                                                    if (failed > 0) {
+                                                        return ibas.i18n.prop(
+                                                            "importexport_import_data_information_errors",
+                                                            identified,
+                                                            saved,
+                                                            failed,
+                                                            identified - saved - failed
+                                                        );
+                                                    }
                                                     if (identified > saved) {
                                                         return ibas.i18n.prop("importexport_import_data_information_repetition", identified, saved, identified - saved);
                                                     }
@@ -457,9 +464,9 @@ namespace importexport {
                                                 formatter(error: any): sap.ui.core.ValueState {
                                                     return error instanceof Error ? sap.ui.core.ValueState.Error : sap.ui.core.ValueState.Success;
                                                 }
-                                            },
-                                        }),
-                                    ],
+                                            }
+                                        })
+                                    ]
                                 }),
                                 content: [
                                     new sap.extension.m.List("", {
@@ -497,7 +504,7 @@ namespace importexport {
                                                     }
                                                 },
                                                 info: {
-                                                    path: "index",
+                                                    path: "index"
                                                 },
                                                 press(this: sap.m.StandardListItem): void {
                                                     let data: any = this.getBindingContext().getObject();
@@ -512,15 +519,14 @@ namespace importexport {
                                                                 that.application.viewShower.proceeding(
                                                                     that,
                                                                     ibas.emMessageType.WARNING,
-                                                                    ibas.i18n.prop("importexport_not_found_link_service",
-                                                                        ibas.businessobjects.describe(criteria.businessObject))
+                                                                    ibas.i18n.prop("importexport_not_found_link_service", ibas.businessobjects.describe(criteria.businessObject))
                                                                 );
                                                             }
                                                         }
                                                     }
                                                 }
                                             })
-                                        },
+                                        }
                                     }).setModel(new sap.extension.model.JSONModel(nResults))
                                 ]
                             }).setModel(new sap.extension.model.JSONModel(file))

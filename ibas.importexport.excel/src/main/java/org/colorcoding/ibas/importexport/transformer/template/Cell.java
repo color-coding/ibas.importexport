@@ -1,5 +1,7 @@
 package org.colorcoding.ibas.importexport.transformer.template;
 
+import org.apache.poi.ss.util.CellReference;
+
 /**
  * 模板-数据区，属性值
  * 
@@ -22,6 +24,19 @@ public class Cell extends Area<Property> {
 			}
 		}
 		return -1;
+	}
+
+	// 多表导入时行数据按首表重排，保留原始列供错误定位。
+	private String sheetName;
+	private int sourceColumn;
+
+	void setSource(String sheetName, int column) {
+		this.sheetName = sheetName;
+		this.sourceColumn = column;
+	}
+
+	String sourceAddress() {
+		return sheetName + "!" + new CellReference(getStartingRow(), sourceColumn).formatAsString();
 	}
 
 	private java.lang.Object value;

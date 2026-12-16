@@ -4,34 +4,26 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
-
-import javax.xml.parsers.ParserConfigurationException;
-import javax.xml.parsers.SAXParserFactory;
 
 import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.openxml4j.opc.PackageAccess;
 import org.apache.poi.ss.usermodel.Comment;
 import org.apache.poi.ss.usermodel.DataFormatter;
-import org.apache.poi.ss.usermodel.DateUtil;
-import org.apache.poi.ss.usermodel.RichTextString;
-import org.apache.poi.ss.util.CellAddress;
 import org.apache.poi.ss.util.CellReference;
+import org.apache.poi.util.XMLHelper;
 import org.apache.poi.xssf.eventusermodel.ReadOnlySharedStringsTable;
 import org.apache.poi.xssf.eventusermodel.XSSFReader;
 import org.apache.poi.xssf.eventusermodel.XSSFSheetXMLHandler;
 import org.apache.poi.xssf.eventusermodel.XSSFSheetXMLHandler.SheetContentsHandler;
-import org.colorcoding.ibas.bobas.common.DateTimes;
-import org.colorcoding.ibas.bobas.common.Decimals;
-import org.colorcoding.ibas.bobas.common.Numbers;
-import org.colorcoding.ibas.bobas.common.Strings;
-import org.colorcoding.ibas.bobas.data.DataConvert;
-import org.colorcoding.ibas.bobas.data.DateTime;
-import org.xml.sax.ContentHandler;
+import org.w3c.dom.Element;
+import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 import org.xml.sax.XMLReader;
+
+import org.colorcoding.ibas.bobas.data.DateTime;
 
 /**
  * Excel文件读取者（xml事件驱动模式）
@@ -41,7 +33,15 @@ import org.xml.sax.XMLReader;
  */
 public class ExcelReaderEx extends FileReader implements SheetContentsHandler {
 
-	private int sheetIndex = 0;
+	protected static class Cell {
+		public String value;
+		public String comment;
+	}
+
+	private final List<Cell> cells = new ArrayList<>();
+	private ExcelSheet sheet;
+	private int column;
+	private BigDecimal number;
 
 	@Override
 	public void read(File file) throws ReadFileException, IOException {
@@ -50,404 +50,140 @@ public class ExcelReaderEx extends FileReader implements SheetContentsHandler {
 		}
 		try (OPCPackage pkg = OPCPackage.open(file.getPath(), PackageAccess.READ)) {
 			ReadOnlySharedStringsTable strings = new ReadOnlySharedStringsTable(pkg);
-			XSSFReader xssfReader = new XSSFReader(pkg);
-			XSSFReader.SheetIterator sheetIterator = (XSSFReader.SheetIterator) xssfReader.getSheetsData();
-			this.sheetIndex = 0;
-			while (sheetIterator.hasNext()) {
-				try (InputStream stream = sheetIterator.next()) {
-					InputSource sheetSource = new InputSource(stream);
-					try {
-						SAXParserFactory saxFactory = SAXParserFactory.newInstance();
-						saxFactory.setNamespaceAware(true);
-						XMLReader sheetParser = saxFactory.newSAXParser().getXMLReader();
-						ContentHandler handler = new XSSFSheetXMLHandler(xssfReader.getStylesTable(),
-								sheetIterator.getSheetComments(), strings, this, new DataFormatter(), false);
-						sheetParser.setContentHandler(handler);
-						sheetParser.parse(sheetSource);
-					} catch (ParserConfigurationException e) {
-						throw new RuntimeException("SAX parser appears to be broken - " + e.getMessage());
-					}
+			XSSFReader reader = new XSSFReader(pkg);
+			XSSFReader.SheetIterator sheets = (XSSFReader.SheetIterator) reader.getSheetsData();
+			boolean date1904 = false;
+			try (InputStream workbook = reader.getWorkbookData()) {
+				Element properties = (Element) XMLHelper.newDocumentBuilder().parse(workbook)
+						.getElementsByTagNameNS("*", "workbookPr").item(0);
+				if (properties != null) {
+					String flag = properties.getAttribute("date1904");
+					date1904 = "1".equals(flag) || Boolean.parseBoolean(flag);
 				}
-				this.sheetIndex++;
 			}
+			final boolean use1904 = date1904;
+			DataFormatter formatter = new DataFormatter() {
+				@Override
+				public String formatRawCellContents(double value, int formatIndex, String formatString) {
+					// 数值属性使用格式化之前的值，避免 Excel 显示格式隐藏小数或引入千分位。
+					number = BigDecimal.valueOf(value);
+					return super.formatRawCellContents(value, formatIndex, formatString, use1904);
+				}
+			};
+			while (sheets.hasNext()) {
+				try (InputStream stream = sheets.next()) {
+					sheet = new ExcelSheet(getTemplate(), sheets.getSheetName(), date1904);
+					XMLReader parser = XMLHelper.newXMLReader();
+					parser.setContentHandler(new XSSFSheetXMLHandler(reader.getStylesTable(), sheets.getSheetComments(),
+							strings, this, formatter, false) {
+						@Override
+						public void startElement(String uri, String localName, String qName, Attributes attributes)
+								throws SAXException {
+							// 依据 Excel 错误类型判断，保留内容为 ERROR:... 的普通文本。
+							if ("c".equals(localName) && "e".equals(attributes.getValue("t")) && !sheet.inHeader()) {
+								String ref = attributes.getValue("r");
+								sheet.cellError(ref == null ? column + 1 : new CellReference(ref).getCol());
+							}
+							super.startElement(uri, localName, qName, attributes);
+						}
+					});
+					parser.parse(new InputSource(stream));
+					sheet.finish();
+				}
+			}
+			ExcelSheet.requireTemplate(getTemplate());
 		} catch (Exception e) {
 			throw new ReadFileException(e);
+		} finally {
+			cells.clear();
+			sheet = null;
 		}
-	}
-
-	private int currentRow = -1;
-	private int currentCol = -1;
-	private List<Cell> currentCells;
-	private List<Cell> previousCells;
-
-	private class Cell {
-		public String value;
-		public String comment;
 	}
 
 	@Override
 	public void startRow(int rowNum) {
-		if (rowNum == 0 && this.sheetIndex > 0) {
-			// 新sheet开始，重置合并基础，避免跨sheet数据合并
-			this.previousCells = null;
-		}
-		currentRow = rowNum;
-		currentCol = -1;
-		if (this.currentCells == null) {
-			this.currentCells = new ArrayList<>();
-		}
-		if (this.currentCells.size() > 0) {
-			this.currentCells.clear();
-		}
+		cells.clear();
+		column = -1;
+		number = null;
+		sheet.startRow(rowNum);
 	}
 
 	@Override
 	public void endRow(int rowNum) {
 		try {
-			if (this.currentCells == null || this.currentCells.isEmpty()) {
-				return;
+			if (sheet.headerRow() < 0) {
+				resolvingHead(cells);
+			} else if (rowNum == sheet.headerRow() + 1) {
+				resolvingObject(cells);
+			} else if (rowNum == sheet.headerRow() + 2) {
+				resolvingProperty(cells);
+			} else if (!sheet.inHeader()) {
+				resolvingData(cells);
 			}
-			if (this.sheetIndex > 0 && this.currentRow <= 2) {
-				// 后续sheet的头行（head/object/property），跳过
-				return;
-			}
-			if (this.currentRow == 0) {
-				// class line
-				this.resolvingHead(this.currentCells);
-			} else if (this.currentRow == 1) {
-				// bo line
-				this.resolvingObject(this.currentCells);
-			} else if (this.currentRow == 2) {
-				// property line
-				if (this.getTemplate().getObjects() != null && this.getTemplate().getObjects().length > 0) {
-					// 根据属性修正对象列长度
-					Object object = this.getTemplate().getObjects()[this.getTemplate().getObjects().length - 1];
-					object.setEndingColumn(this.currentCells.size() - 1);
-				}
-				this.resolvingProperty(this.currentCells);
-			} else {
-				// data line
-				boolean changed = true;
-				if (this.previousCells != null && this.previousCells.size() > 0) {
-					// 尝试与上条数据合并
-					Cell curCell, preCell;
-					boolean matched = false;
-					Property preProperty = null;
-					List<Cell> tmpCells = new ArrayList<>(this.currentCells);
-					for (Object object : this.getTemplate().getObjects()) {
-						if (object == null) {
-							continue;
-						}
-						matched = true;
-						for (Property property : object.getProperties()) {
-							if (property == null) {
-								continue;
-							}
-							preProperty = property;
-							if (property.getEndingColumn() >= this.currentCells.size()) {
-								continue;
-							}
-							curCell = this.currentCells.get(property.getStartingColumn());
-							if (curCell == null) {
-								continue;
-							}
-							if (property.getEndingColumn() >= this.previousCells.size()) {
-								matched = false;
-								break;
-							}
-							preCell = this.previousCells.get(property.getStartingColumn());
-							if (preCell == null) {
-								matched = false;
-								break;
-							}
-							if (java.util.Objects.equals(curCell.value, preCell.value)) {
-								tmpCells.set(property.getStartingColumn(), null);
-							} else {
-								matched = false;
-								break;
-							}
-						}
-						// 对象属性值，不能完全匹配，则恢复
-						if (!matched) {
-							for (Property property : object.getProperties()) {
-								if (property == null) {
-									continue;
-								}
-								if (property.getEndingColumn() >= this.currentCells.size()) {
-									// 超出范围
-									continue;
-								}
-								tmpCells.set(property.getStartingColumn(),
-										this.currentCells.get(property.getStartingColumn()));
-								if (property == preProperty) {
-									break;
-								}
-							}
-							break;
-						} else {
-							// 不改变
-							changed = false;
-						}
-					}
-					// 清理被合并数据
-					for (int i = 0; i < this.currentCells.size(); i++) {
-						this.currentCells.set(i, tmpCells.get(i));
-					}
-				}
-				this.resolvingData(this.currentCells);
-				// 变动比较基础
-				if (changed) {
-					this.previousCells = new ArrayList<>(this.currentCells);
-				}
-			}
-		} catch (Exception e) {
-			throw new RuntimeException(e);
+		} catch (ResolvingException e) {
+			throw new IllegalStateException(e);
 		}
 	}
 
 	@Override
-	public void cell(String cellReference, String formattedValue, Comment comment) {
-		if (formattedValue == null) {
-			return;
+	public void cell(String reference, String formattedValue, Comment comment) {
+		column = reference == null ? column + 1 : new CellReference(reference).getCol();
+		// POI 可能先补发前面空白格的批注，保留原始数值直到实际单元格回调。
+		BigDecimal raw = null;
+		if (formattedValue != null) {
+			raw = number;
+			number = null;
 		}
-		if (cellReference == null) {
-			cellReference = new CellAddress(this.currentRow, this.currentCol).formatAsString();
-		}
-		int thisCol = (new CellReference(cellReference)).getCol();
 		Cell cell = new Cell();
-		cell.value = cleanCellValue(formattedValue);
-		if (cell.value.length() >= 2 && cell.value.startsWith("\"") && cell.value.endsWith("\"")) {
-			cell.value = cleanCellValue(cell.value.substring(1, cell.value.length() - 1));
+		if (comment != null && comment.getString() != null) {
+			cell.comment = comment.getString().getString();
 		}
-		if (comment != null) {
-			RichTextString richText = comment.getString();
-			if (richText != null) {
-				cell.comment = richText.getString();
+		Class<?> type = sheet.type(column);
+		if (raw != null && (type == Boolean.class || type == DateTime.class
+				|| (type != null && Number.class.isAssignableFrom(type)))) {
+			cell.value = raw.stripTrailingZeros().toPlainString();
+		} else if (formattedValue != null) {
+			cell.value = cleanCellValue(formattedValue);
+		}
+		while (cells.size() <= column) {
+			cells.add(null);
+		}
+		cells.set(column, cell);
+	}
+
+	protected void resolvingHead(List<Cell> cells) throws ResolvingException {
+		readHeader(cells);
+	}
+
+	protected void resolvingObject(List<Cell> cells) throws ResolvingException {
+		readHeader(cells);
+	}
+
+	protected void resolvingProperty(List<Cell> cells) throws ResolvingException {
+		readHeader(cells);
+		sheet.endRow();
+	}
+
+	private void readHeader(List<Cell> cells) throws ResolvingException {
+		for (int i = 0; i < cells.size(); i++) {
+			Cell cell = cells.get(i);
+			if (cell != null) {
+				sheet.header(i, cell.value, cell.comment);
 			}
 		}
-		int missedCols = thisCol - this.currentCol - 1;
-		this.currentCol = thisCol;
-		for (int i = 0; i < missedCols; i++) {
-			this.currentCells.add(null);
+	}
+
+	protected void resolvingData(List<Cell> cells) throws ResolvingException {
+		for (int i = 0; i < cells.size(); i++) {
+			Cell cell = cells.get(i);
+			if (cell != null) {
+				sheet.value(i, cell.value);
+			}
 		}
-		this.currentCells.add(cell);
+		sheet.endRow();
 	}
 
 	@Override
 	public void headerFooter(String text, boolean isHeader, String tagName) {
-	}
-
-	protected void resolvingHead(List<Cell> cells) throws ResolvingException {
-		Head head = new Head();
-		for (int iCol = 0; iCol < cells.size(); iCol++) {
-			Cell cell = cells.get(iCol);
-			if (cell == null) {
-				continue;
-			}
-			if (cell.comment == null) {
-				continue;
-			}
-			try {
-				if (head.resolvingNotes(cell.comment)) {
-					head.setStartingRow(this.currentRow);
-					head.setEndingRow(this.currentRow);
-					head.setStartingColumn(0);
-					this.getTemplate().setHead(head);
-					this.getTemplate().setName(this.getTemplate().getHead().getName());
-					this.getTemplate().setStartingColumn(this.getTemplate().getHead().getStartingColumn());
-					return;
-				}
-			} catch (Exception e) {
-				throw new ResolvingException(e);
-			}
-		}
-		throw new ResolvingException("not found head area.");
-	}
-
-	protected void resolvingObject(List<Cell> cells) throws ResolvingException {
-		// 解析对象
-		for (int iCol = 0; iCol < cells.size(); iCol++) {
-			Cell cell = cells.get(iCol);
-			if (cell == null) {
-				continue;
-			}
-			if (cell.comment == null) {
-				continue;
-			}
-			// 模板的注释
-			try {
-				Object object = new Object();
-				if (object.resolvingNotes(cell.comment)) {
-					object.setStartingRow(this.currentRow);
-					object.setEndingRow(this.currentRow);
-					object.setStartingColumn(iCol);
-					object.setEndingColumn(cells.size() - 1);
-					object.setParent(this.getTemplate());
-					if (this.getTemplate().getObjects() != null && this.getTemplate().getObjects().length > 0) {
-						// 设置上一个对象终止信息
-						this.getTemplate().getObjects()[this.getTemplate().getObjects().length - 1]
-								.setEndingColumn(iCol - 1);
-					}
-					this.getTemplate().addObject(object);
-				}
-			} catch (Exception e) {
-				throw new ResolvingException(e);
-			}
-		}
-	}
-
-	protected void resolvingProperty(List<Cell> cells) throws ResolvingException {
-		Object object = null;
-		// 解析对象
-		for (int iCol = 0; iCol < cells.size(); iCol++) {
-			Cell cell = cells.get(iCol);
-			if (cell == null) {
-				continue;
-			}
-			if (cell.comment == null) {
-				continue;
-			}
-			for (int i = 0; i < this.getTemplate().getObjects().length; i++) {
-				Object item = this.getTemplate().getObjects()[i];
-				if (i < this.getTemplate().getObjects().length - 1) {
-					if (iCol >= item.getStartingColumn() && iCol <= item.getEndingColumn()) {
-						// 单元格为此对象属性
-						object = item;
-						// 初始化对象属性
-						if (object.getProperties() == null || object.getProperties().length == 0) {
-							object.setProperties(
-									new Property[object.getEndingColumn() - object.getStartingColumn() + 1]);
-						}
-						break;
-					}
-				} else {
-					// 最后一个对象，单元格可能超过它
-					if (iCol >= item.getStartingColumn()) {
-						// 单元格为此对象属性
-						object = item;
-						// 初始化对象属性
-						if (object.getProperties() == null || object.getProperties().length == 0) {
-							object.setProperties(new Property[cells.size() - object.getStartingColumn()]);
-						}
-						break;
-					}
-				}
-
-			}
-			if (object != null) {
-				try {
-					Property property = new Property();
-					if (property.resolvingNotes(cell.comment)) {
-						property.setStartingRow(this.currentRow);
-						property.setEndingRow(property.getStartingRow());
-						property.setStartingColumn(iCol);
-						property.setEndingColumn(property.getStartingColumn());
-						property.setParent(object);
-						object.getProperties()[iCol - object.getStartingColumn()] = property;
-						if (property.getStartingColumn() > object.getEndingColumn()) {
-							object.setEndingColumn(property.getStartingColumn());
-						}
-						if (property.getStartingRow() > object.getEndingRow()) {
-							object.setEndingRow(property.getEndingRow());
-						}
-					}
-				} catch (Exception e) {
-					throw new ResolvingException(e);
-				}
-			}
-		}
-		if (this.getTemplate().getObjects() == null || this.getTemplate().getObjects().length == 0) {
-			throw new ResolvingException("not found object area.");
-		}
-		// 设置坐标
-		object = this.getTemplate().getObjects()[this.getTemplate().getObjects().length - 1];
-		this.getTemplate().getHead().setEndingColumn(object.getEndingColumn());
-		this.getTemplate().setEndingColumn(object.getEndingColumn());
-		// 初始化数据区
-		this.getTemplate().setDatas(new Data());
-		this.getTemplate().getDatas().setStartingRow(object.getEndingRow() + 1);
-		this.getTemplate().getDatas().setStartingColumn(this.getTemplate().getStartingColumn());
-		this.getTemplate().getDatas().setEndingColumn(object.getEndingColumn());
-		this.getTemplate().getDatas().setColumnCount(this.getTemplate().getDatas().getEndingColumn()
-				- this.getTemplate().getDatas().getStartingColumn() + 1);
-	}
-
-	protected void resolvingData(List<Cell> cells) throws ResolvingException {
-		Cell sheetCell = null;
-		org.colorcoding.ibas.importexport.transformer.template.Cell dataCell = null;
-		org.colorcoding.ibas.importexport.transformer.template.Cell[] dataRow = null;
-		for (Object object : this.getTemplate().getObjects()) {
-			if (object == null) {
-				continue;
-			}
-			dataRow = null;
-			for (Property property : object.getProperties()) {
-				if (property == null) {
-					continue;
-				}
-				if (property.getEndingColumn() >= cells.size()) {
-					// 超出范围
-					continue;
-				}
-				sheetCell = cells.get(property.getStartingColumn());
-				if (sheetCell == null) {
-					continue;
-				}
-				if (Strings.isNullOrEmpty(sheetCell.value)) {
-					continue;
-				}
-				try {
-					if (property.getBindingClass() == Boolean.class) {
-						dataCell = this.createCell(property, this.currentRow, Boolean.valueOf(sheetCell.value));
-					} else if (property.getBindingClass() == Integer.class || property.getBindingClass() == Short.class
-							|| property.getBindingClass() == Long.class
-							|| property.getBindingClass() == BigInteger.class) {
-						// 整型，去除小数位
-						dataCell = this.createCell(property, this.currentRow, DataConvert
-								.convert(property.getBindingClass(), Math.round(Double.valueOf(sheetCell.value))));
-					} else if (property.getBindingClass() == DateTime.class) {
-						if (Numbers.isNumeric(sheetCell.value)) {
-							dataCell = this.createCell(property, this.currentRow,
-									DateTimes.valueOf(DateUtil.getJavaDate(Double.valueOf(sheetCell.value))));
-						} else {
-							dataCell = this.createCell(property, this.currentRow, DateTimes.valueOf(sheetCell.value));
-						}
-					} else if (property.getBindingClass() == String.class) {
-						dataCell = this.createCell(property, this.currentRow, sheetCell.value);
-					} else if (property.getBindingClass() == BigDecimal.class) {
-						if (sheetCell.value != null && sheetCell.value.endsWith("%")) {
-							dataCell = this.createCell(property, this.currentRow,
-									Decimals.valueOf(sheetCell.value.replace("%", "")).divide(Decimals.valueOf("100")));
-						} else {
-							dataCell = this.createCell(property, this.currentRow,
-									DataConvert.convert(property.getBindingClass(), sheetCell.value));
-						}
-					} else {
-						dataCell = this.createCell(property, this.currentRow,
-								DataConvert.convert(property.getBindingClass(), sheetCell.value));
-					}
-					// 仅有效数据时，新建行
-					if (dataRow == null) {
-						dataRow = this.getTemplate().getDatas().createRow();
-					}
-					dataRow[property.getStartingColumn()] = dataCell;
-				} catch (Exception e) {
-					throw new ResolvingException(String.format("read cell [%s,%s]'s data error.", this.currentRow,
-							property.getEndingColumn()), e);
-				}
-			}
-		}
-	}
-
-	private org.colorcoding.ibas.importexport.transformer.template.Cell createCell(Property property, int row,
-			java.lang.Object value) {
-		org.colorcoding.ibas.importexport.transformer.template.Cell dataCell = new org.colorcoding.ibas.importexport.transformer.template.Cell();
-		dataCell.setParent(property);
-		dataCell.setStartingRow(row);
-		dataCell.setEndingRow(dataCell.getStartingRow());
-		dataCell.setStartingColumn(property.getStartingColumn());
-		dataCell.setEndingColumn(dataCell.getStartingColumn());
-		dataCell.setValue(value);
-		return dataCell;
 	}
 }

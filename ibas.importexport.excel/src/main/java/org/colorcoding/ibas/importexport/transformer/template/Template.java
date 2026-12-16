@@ -3,16 +3,20 @@ package org.colorcoding.ibas.importexport.transformer.template;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.colorcoding.ibas.bobas.bo.BOFactory;
 import org.colorcoding.ibas.bobas.bo.BusinessObject;
+import org.colorcoding.ibas.bobas.bo.IBOLine;
 import org.colorcoding.ibas.bobas.bo.IBusinessObject;
 import org.colorcoding.ibas.bobas.bo.IBusinessObjects;
 import org.colorcoding.ibas.bobas.common.ICriteria;
 import org.colorcoding.ibas.bobas.common.Strings;
 import org.colorcoding.ibas.bobas.core.fields.IFieldData;
 import org.colorcoding.ibas.bobas.core.fields.IManagedFields;
+import org.colorcoding.ibas.bobas.i18n.I18N;
 import org.colorcoding.ibas.importexport.MyConfiguration;
 
 /**
@@ -35,6 +39,30 @@ public class Template extends Area<Area<?>> {
 		this.setEndingRow(AREA_AUTO_REGION);
 		this.setStartingColumn(AREA_AUTO_REGION);
 		this.setEndingColumn(AREA_AUTO_REGION);
+	}
+
+	@FunctionalInterface
+	public interface BatchHandler {
+		void run() throws ResolvingException;
+	}
+
+	private int batchSize;
+	private BatchHandler batchReady;
+	private int rootCount;
+
+	public final void setBatchHandler(int batchSize, BatchHandler batchReady) {
+		this.batchSize = batchSize;
+		this.batchReady = batchReady;
+	}
+
+	/** 遇到下一个主对象才结束上一批，防止截断最后一个对象的子项。 */
+	void beforeRoot() throws ResolvingException {
+		if (batchReady != null && rootCount >= batchSize) {
+			batchReady.run();
+			clearDatas();
+			rootCount = 0;
+		}
+		rootCount++;
 	}
 
 	private boolean individualStatus;
@@ -326,134 +354,105 @@ public class Template extends Area<Area<?>> {
 		}
 	}
 
-	/**
-	 * 当前数据解析为对象
-	 * 
-	 * @return
-	 * @throws ResolvingException
-	 */
+	/** 按每行的对象路径定位父项，同一主对象的不同明细集合可以交替出现。 */
 	public final IBusinessObject[] resolving() throws ResolvingException {
-		if (this.getHead() != null && this.getObjects() != null && this.getDatas() != null) {
-			try {
-				ArrayList<IBusinessObject> businessObjects = new ArrayList<>();
-				Iterator<Cell[]> rows = this.getDatas().getRowIterator();
-				while (rows.hasNext()) {
-					IBusinessObject bo = (IBusinessObject) this.getHead().getBindingClass().getDeclaredConstructor().newInstance();
-					if (!(bo instanceof IManagedFields)) {
-						throw new ResolvingException(String.format("not supported %s", bo.getClass().getName()));
-					}
-					if (this.resolving((IManagedFields) bo, this.getHead().getName(), rows)) {
-						// 成功获取数据
-						businessObjects.add(bo);
-					} else {
-						// 此行无解析，继续
-						rows.next();
+		if (this.head == null || this.objects == null || this.datas == null) {
+			return new IBusinessObject[0];
+		}
+		Class<?> type = this.head.getBindingClass();
+		if (!IBusinessObject.class.isAssignableFrom(type) || !IManagedFields.class.isAssignableFrom(type)) {
+			throw new ResolvingException(I18N.prop("msg_ie_excel_object_path", this.head.getName()));
+		}
+		List<IBusinessObject> result = new ArrayList<>();
+		Map<String, IManagedFields> parents = new HashMap<>();
+		List<BusinessObject<?>> loading = new ArrayList<>();
+		try {
+			for (Cell[] row : this.datas.getRows()) {
+				Object binding = null;
+				for (Cell cell : row) {
+					if (cell != null && cell.getValue() != null) {
+						binding = cell.getParent().getParent();
+						break;
 					}
 				}
-				return businessObjects.toArray(new IBusinessObject[] {});
-			} catch (ResolvingException e) {
-				throw e;
-			} catch (Exception e) {
-				throw new ResolvingException(e);
+				if (binding == null) {
+					continue;
+				}
+				String path = binding.getName();
+				IManagedFields fields;
+				if (path.equals(this.head.getName())) {
+					parents.clear();
+					IBusinessObject bo = (IBusinessObject) type.getDeclaredConstructor().newInstance();
+					fields = (IManagedFields) bo;
+					result.add(bo);
+				} else {
+					fields = this.resolveChild(parents, path);
+				}
+				if (!binding.getBindingClass().isInstance(fields)) {
+					throw new ResolvingException(I18N.prop("msg_ie_excel_object_path", path));
+				}
+				parents.put(path, fields);
+				if (!this.isIndividualStatus() && fields instanceof BusinessObject<?> bo && !bo.isLoading()) {
+					bo.setLoading(true);
+					loading.add(bo);
+				}
+				this.applyRow(binding, fields, row);
+			}
+			return result.toArray(new IBusinessObject[0]);
+		} catch (ResolvingException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new ResolvingException(e);
+		} finally {
+			for (BusinessObject<?> bo : loading) {
+				bo.setLoading(false);
 			}
 		}
-		return new IBusinessObject[] {};
 	}
 
-	private boolean resolving(IManagedFields boFields, String level, Iterator<Cell[]> rows) {
-		boolean done = false;
-		// 设置状态是否记录修改属性
-		if (!this.isIndividualStatus() && boFields instanceof BusinessObject) {
-			((BusinessObject<?>) boFields).setLoading(true);
+	private IManagedFields resolveChild(Map<String, IManagedFields> parents, String path) throws ResolvingException {
+		int split = path.lastIndexOf(PROPERTY_PATH_SEPARATOR);
+		IManagedFields parent = split < 0 ? null : parents.get(path.substring(0, split));
+		String name = path.substring(split + 1);
+		boolean collection = name.endsWith(PROPERTY_PATH_LIST_SIGN);
+		if (collection) {
+			name = name.substring(0, name.length() - PROPERTY_PATH_LIST_SIGN.length());
 		}
-		for (Object object : this.getObjects()) {
-			if (!object.getName().startsWith(level)) {
-				// 非此类，不做处理
+		IFieldData field = parent == null ? null : parent.getField(name);
+		java.lang.Object value = field == null ? null : field.getValue();
+		if (collection && value instanceof IBusinessObjects<?, ?> list) {
+			value = list.create();
+			if (this.isIndividualStatus() && value instanceof IBOLine line) {
+				// 修改导入时，不能将新集合自动分配的行号当作原有明细的主键。
+				line.setLineId(0);
+			}
+		}
+		if (!(value instanceof IManagedFields)) {
+			throw new ResolvingException(I18N.prop("msg_ie_excel_object_path", path));
+		}
+		return (IManagedFields) value;
+	}
+
+	private void applyRow(Object binding, IManagedFields fields, Cell[] row) throws ResolvingException {
+		for (Property property : binding.getProperties()) {
+			if (property == null) {
 				continue;
 			}
-			if (object.getName().equals(level)) {
-				// 当前级别，同对象。如： TP - TP
-				if (rows.hasNext()) {
-					boolean matched = false;
-					Cell[] row = rows.next();
-					for (Property property : object.getProperties()) {
-						if (property == null || property.getName() == null || property.getName().isEmpty()) {
-							continue;
-						}
-						IFieldData field = boFields.getField(property.getName());
-						if (field == null) {
-							/*
-							 * 自定义字段改为注册制，未注册不加载
-							 * 
-							 * if (property.getName().startsWith(IBOUserFields.USER_FIELD_PREFIX_SIGN) &&
-							 * boFields instanceof IBOUserFields) { // 自定义字段 IBOUserFields userFields =
-							 * (IBOUserFields) boFields;
-							 * userFields.getUserFields().register(property.getName(),
-							 * property.getBindingClass()); field = boFields.getField(property.getName());
-							 * 
-							 * }
-							 */
-							if (field == null) {
-								continue;
-							}
-						}
-						Cell cell = null;
-						if (property.getStartingColumn() >= 0 && property.getStartingColumn() < row.length) {
-							cell = row[property.getStartingColumn()];
-						}
-						if (cell != null && cell.getValue() != null) {
-							field.setValue(cell.getValue());
-								matched = true;
-						}
-					}
-					if (matched) {
-							done = true;
-					} else {
-						// 此行数据没有被识别，游标回滚
-						rows.back();
-					}
-				}
-			} else if (object.getName().indexOf(PROPERTY_PATH_SEPARATOR, level.length() + 1) < 0) {
-				// 当前基本，不同对象。如：TP.BB - TP or TP.AA[] - TP
-				if (object.getName().endsWith(PROPERTY_PATH_LIST_SIGN)) {
-					// TP.AA[] - TP
-					String property = object.getName().substring(level.length() + 1, object.getName().length() - 2);
-					IFieldData field = boFields.getField(property);
-					if (field != null && IBusinessObjects.class.isInstance(field.getValue())) {
-						while (rows.hasNext()) {
-							IBusinessObjects<?, ?> list = (IBusinessObjects<?, ?>) field.getValue();
-							boolean doneItem = false;
-							IBusinessObject boItem = list.create();
-							if (boItem instanceof IManagedFields) {
-								doneItem = this.resolving((IManagedFields) boItem, object.getName(), rows);
-							}
-							if (!doneItem) {
-								// 未处理，移出
-								list.remove(boItem);
-								break;
-							} else {
-							done = true;
-							}
-						}
-					}
-				} else {
-					// TP.BB - TP
-					String property = object.getName().substring(level.length() + 1);
-					IFieldData field = boFields.getField(property);
-					if (field != null && field.getValue() instanceof IManagedFields) {
-						boolean doneItem = false;
-						doneItem = this.resolving((IManagedFields) field.getValue(), object.getName(), rows);
-						if (doneItem) {
-							done = true;
-						}
-					}
-				}
+			Cell cell = row[property.getStartingColumn()];
+			if (cell == null || cell.getValue() == null) {
+				continue;
 			}
+			IFieldData field = fields.getField(property.getName());
+			if (field == null) {
+				throw new ResolvingException(I18N.prop("msg_ie_excel_unknown_field", cell.sourceAddress(),
+						binding.getName(), property.getName()));
+			}
+			if (!field.getValueType().isInstance(cell.getValue())) {
+				throw new ResolvingException(I18N.prop("msg_ie_excel_field_type", cell.sourceAddress(),
+						field.getName(), field.getValueType().getSimpleName()));
+			}
+			field.setValue(cell.getValue());
 		}
-		if (!this.isIndividualStatus() && boFields instanceof BusinessObject) {
-			((BusinessObject<?>) boFields).setLoading(false);
-		}
-		return done;
 	}
 
 	private FileWriter writer;

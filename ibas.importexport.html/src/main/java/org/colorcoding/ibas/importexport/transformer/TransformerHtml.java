@@ -129,7 +129,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 						if (value == null) {
 							return defaults;
 						}
-						Logger.log(MessageLevel.DEBUG, "transformer: data [%s], value [%s].", name, value);
+						Logger.log(MessageLevel.DEBUG, "transformer: data [%s].", name);
 						return (T) value;
 					}
 				}
@@ -173,7 +173,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			if (value == null) {
 				return defaults;
 			}
-			Logger.log(MessageLevel.DEBUG, "transformer: data [%s], value [%s].", name, value);
+			Logger.log(MessageLevel.DEBUG, "transformer: data [%s].", name);
 			if (value instanceof Iterable) {
 				Double total = null;
 				for (Object item : (Iterable<Object>) value) {
@@ -501,7 +501,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 		writer.write("<html>");
 
 		writer.write("<head>");
-		writer.write(String.format("<title>%s</title>", this.getExportTemplate().getName()));
+		writer.write(String.format("<title>%s</title>", this.escapeHtml(this.getExportTemplate().getName())));
 		writer.write("<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />");
 		writer.write("<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">");
 		writer.write("<meta charset=\"utf-8\" />");
@@ -868,8 +868,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			connection.setInstanceFollowRedirects(true);
 			int responseCode = connection.getResponseCode();
 			if (responseCode != HttpURLConnection.HTTP_OK) {
-				Logger.log(MessageLevel.WARN, "transformer: download image [%s] failed, response code [%s].", imageUrl,
-						responseCode);
+				Logger.log(MessageLevel.WARN, "transformer: download image failed, response code [%s].", responseCode);
 				return IMAGE_BROKEN_BASE64;
 			}
 			// 获取Content-Type以判断图片类型
@@ -900,8 +899,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 				}
 			}
 			if (contentType == null || !contentType.startsWith("image/")) {
-				Logger.log(MessageLevel.WARN, "transformer: download image [%s] content type [%s] is not image.",
-						imageUrl, contentType);
+				Logger.log(MessageLevel.WARN, "transformer: content type [%s] is not image.", contentType);
 				return IMAGE_BROKEN_BASE64;
 			}
 			// 读取图片数据
@@ -913,17 +911,44 @@ public class TransformerHtml extends ExportTemplateTransformer {
 					outputStream.write(bytes, 0, bytesRead);
 				}
 				bytes = outputStream.toByteArray();
-				Logger.log(MessageLevel.DEBUG, "transformer: image [%s] converted to BASE64, size [%s].", imageUrl,
-						bytes.length);
+				Logger.log(MessageLevel.DEBUG, "transformer: image converted to BASE64, size [%s].", bytes.length);
 				return Bytes.toBase64String(bytes, contentType);
 			}
 		} catch (Exception e) {
-			Logger.log(MessageLevel.WARN, "transformer: download image [%s] error [%s].", imageUrl, e.getMessage());
+			Logger.log(MessageLevel.WARN, "transformer: download image error [%s].", e.getClass().getSimpleName());
 			return IMAGE_BROKEN_BASE64;
 		} finally {
 			if (connection != null) {
 				connection.disconnect();
 			}
+		}
+	}
+
+	private String escapeHtml(String value) {
+		if (value == null) {
+			return "";
+		}
+		return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+				.replace("\"", "&quot;").replace("'", "&#39;");
+	}
+
+	/** PDF 仅允许相对路径、完整的 HTTP(S) 地址或内嵌 PDF。 */
+	private boolean isPdfSource(String source) {
+		if (source == null || source.isBlank() || source.startsWith("//")) {
+			return false;
+		}
+		if (source.startsWith("data:application/pdf;base64,")) {
+			return true;
+		}
+		try {
+			URI uri = URI.create(source);
+			if (!uri.isAbsolute()) {
+				return uri.getRawAuthority() == null;
+			}
+			return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+					&& uri.getHost() != null && uri.getRawUserInfo() == null;
+		} catch (IllegalArgumentException e) {
+			return false;
 		}
 	}
 
@@ -933,14 +958,14 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			writer.write("<iframe");
 			writer.write(" ");
 			writer.write("id=\"");
-			writer.write(template.getItemID());
+			writer.write(this.escapeHtml(template.getItemID()));
 			writer.write("\"");
 			writer.write(" ");
 			writer.write("src=\"");
-			if (pdfSrc != null && !pdfSrc.isEmpty()) {
-				writer.write(pdfSrc);
+			if (this.isPdfSource(pdfSrc)) {
+				writer.write(this.escapeHtml(pdfSrc));
 				if (!pdfSrc.contains("#")) {
-					writer.write("#view=FitH,0&toolbar=0&scrollbar=0&navpanes=0");
+					writer.write("#view=FitH,0&amp;toolbar=0&amp;scrollbar=0&amp;navpanes=0");
 				}
 			}
 			writer.write("\"");
@@ -964,7 +989,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			writer.write("<img");
 			writer.write(" ");
 			writer.write("id=\"");
-			writer.write(template.getItemID());
+			writer.write(this.escapeHtml(template.getItemID()));
 			writer.write("\"");
 			writer.write(" ");
 			writer.write("style=\"");
@@ -972,7 +997,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			writer.write("\"");
 			writer.write(" ");
 			writer.write("src=\"");
-			writer.write(imgSrc);
+			writer.write(this.escapeHtml(imgSrc));
 			writer.write("\"");
 			writer.write(" ");
 			if (!this.isEmbedImage()) {
@@ -998,7 +1023,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			writer.write("<label");
 			writer.write(" ");
 			writer.write("id=\"");
-			writer.write(template.getItemID());
+			writer.write(this.escapeHtml(template.getItemID()));
 			writer.write("\"");
 			writer.write(" ");
 			writer.write("style=\"");
@@ -1017,7 +1042,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			}
 			if (template.getFontName() != null && !template.getFontName().isEmpty()) {
 				writer.write("font-family:");
-				writer.write(template.getFontName());
+				writer.write(this.escapeHtml(template.getFontName()));
 				writer.write(";");
 			}
 			if (template.getTextStyle() == emTextStyle.BOLD || template.getTextStyle() == emTextStyle.BOLD_ITALIC) {
@@ -1062,7 +1087,7 @@ public class TransformerHtml extends ExportTemplateTransformer {
 			writer.write("\"");
 			writer.write(" ");
 			writer.write(">");
-			writer.write(this.templateValue(template));
+			writer.write(this.escapeHtml(this.templateValue(template)));
 			writer.write("</label>");
 		}
 	}

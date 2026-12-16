@@ -1,5 +1,7 @@
 package org.colorcoding.ibas.importexport.test.transformer;
 
+import static org.junit.Assert.assertThrows;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,12 +44,7 @@ public class TestTransformerLifecycle extends AbstractTransformerTestCase {
 		input.add("a");
 		transformer.setInputData(input);
 
-		try {
-			transformer.getOutputData();
-			fail("Expected TransformException when getting output before transform.");
-		} catch (TransformException e) {
-			// expected: outputData is null
-		}
+		assertThrows(TransformException.class, transformer::getOutputData);
 	}
 
 	// ==================================================================
@@ -63,12 +60,7 @@ public class TestTransformerLifecycle extends AbstractTransformerTestCase {
 
 		// 添加新数据，输出应失效
 		transformer.addInputData("c");
-		try {
-			transformer.getOutputData();
-			fail("Expected TransformException after addInputData invalidated output.");
-		} catch (TransformException e) {
-			// expected: output invalidated
-		}
+		assertThrows(TransformException.class, transformer::getOutputData);
 
 		// 重新转换后可用
 		transformer.transform();
@@ -86,22 +78,12 @@ public class TestTransformerLifecycle extends AbstractTransformerTestCase {
 		// null 列表被忽略
 		transformer.setInputData((List<String>) null);
 		transformer.transform();
-		try {
-			transformer.getOutputData();
-			fail("Expected TransformException when input was null.");
-		} catch (TransformException e) {
-			// expected: no input -> no output
-		}
+		assertThrows(TransformException.class, transformer::getOutputData);
 
 		// null 单项被忽略
 		transformer.addInputData((String) null);
 		transformer.transform();
-		try {
-			transformer.getOutputData();
-			fail("Expected TransformException when only null was added.");
-		} catch (TransformException e) {
-			// expected: null ignored -> no output
-		}
+		assertThrows(TransformException.class, transformer::getOutputData);
 	}
 
 	// ==================================================================

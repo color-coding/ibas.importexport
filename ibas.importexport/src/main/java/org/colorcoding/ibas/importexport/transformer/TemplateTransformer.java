@@ -57,7 +57,7 @@ public abstract class TemplateTransformer extends Transformer<InputStream, File>
 			this.params = new HashMap<>();
 		}
 		this.params.put(name, value);
-		Logger.log(MessageLevel.DEBUG, "transformer: new param [%s], value [%s].", name, value);
+		Logger.log(MessageLevel.DEBUG, "transformer: new param [%s].", name);
 	}
 
 	/**
